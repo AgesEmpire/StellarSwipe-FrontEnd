@@ -3,6 +3,7 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { usePrivacyStore, PRIVACY_MASK } from "@/store/usePrivacyStore";
+import { usePortfolioVisibility } from "@/hooks/usePortfolioVisibility";
 import { TrendingUp, TrendingDown, Wallet, BarChart2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PortfolioEmptyState } from "@/components/PortfolioEmptyState";
@@ -57,12 +58,16 @@ export function PortfolioSummaryCards() {
     connectedWallets,
   } = usePortfolio();
   const { privacyMode } = usePrivacyStore();
+  const { filterVisible } = usePortfolioVisibility();
 
-  const assets = filterAssetsByWallet(allAssets, walletFilter);
+  // First apply the wallet filter, then apply the per-wallet visibility filter
+  const walletFilteredAssets = filterAssetsByWallet(allAssets, walletFilter);
+  const assets = filterVisible(walletFilteredAssets);
+
   const totalValue = assets.reduce((sum, asset) => sum + asset.value, 0);
 
   // Empty state: no assets and not mid-load
-  if (!isLoading && assets.length === 0) {
+  if (!isLoading && walletFilteredAssets.length === 0) {
     return (
       <Card className="w-full">
         <CardContent className="p-0">
@@ -88,7 +93,7 @@ export function PortfolioSummaryCards() {
   const isPositive = totalPnL >= 0;
   const activePositions = assets.filter((a) => a.value > 0).length;
 
-  // Determine if any quotes are stale (older than 5 minutes)
+  // Determine if any visible quotes are stale (older than 5 minutes)
   const hasStaleQuotes = assets.some((asset) => {
     const lastUpdated = asset.quoteLastUpdated;
     if (!lastUpdated) return false;
@@ -98,6 +103,8 @@ export function PortfolioSummaryCards() {
 
   /** Mask a numeric string if privacy mode is on. */
   const mask = (v: string) => (privacyMode ? PRIVACY_MASK : v);
+
+  const xlmAsset = assets.find((a) => a.symbol === "XLM");
 
   const stats = [
     {

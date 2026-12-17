@@ -5,6 +5,7 @@ import {
   useTransactionStore,
   type TransactionHistoryItem,
 } from "@/store/useTransactionStore";
+import { usePortfolioVisibilityStore } from "@/store/usePortfolioVisibilityStore";
 import { useDemoModeStore } from "@/store/useDemoModeStore";
 import {
   useOnboardingStore,
@@ -420,7 +421,7 @@ describe("useTransactionStore", () => {
   });
 
   it("updateTransactionStatus does not mutate unrelated transactions", () => {
-    const other: TransactionHistoryItem = { ...NEW_TX, id: "tx-other" };
+    const other: TransactionHistoryItem = { ...NEW_TX, id: "tx-other", hash: "ddeeff" };
     useTransactionStore.getState().addTransaction(NEW_TX);
     useTransactionStore.getState().addTransaction(other);
     useTransactionStore
@@ -540,5 +541,78 @@ describe("Rehydration guard – _hasHydrated flag", () => {
       (store.getState() as any).setHasHydrated(false);
       expect((store.getState() as any)._hasHydrated).toBe(false);
     });
+  });
+});
+
+// ── usePortfolioVisibilityStore ───────────────────────────────────────────────
+
+const WALLET_A = "GABCDEF1";
+const WALLET_B = "GHIJKLM2";
+
+describe("usePortfolioVisibilityStore", () => {
+  beforeEach(() => {
+    usePortfolioVisibilityStore.setState({ hiddenByWallet: {} });
+  });
+
+  it("starts with no hidden assets for any wallet", () => {
+    expect(usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_A)).toEqual([]);
+  });
+
+  it("hideAsset adds a symbol to the wallet's hidden list", () => {
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "XLM");
+    expect(usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_A)).toContain("XLM");
+  });
+
+  it("hideAsset is idempotent — no duplicate entries", () => {
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "XLM");
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "XLM");
+    const hidden = usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_A);
+    expect(hidden.filter((s) => s === "XLM")).toHaveLength(1);
+  });
+
+  it("showAsset removes a symbol from the hidden list", () => {
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "XLM");
+    usePortfolioVisibilityStore.getState().showAsset(WALLET_A, "XLM");
+    expect(usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_A)).not.toContain("XLM");
+  });
+
+  it("showAsset on a non-hidden symbol is a no-op", () => {
+    usePortfolioVisibilityStore.getState().showAsset(WALLET_A, "USDC");
+    expect(usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_A)).toEqual([]);
+  });
+
+  it("hidden list is scoped per wallet — wallet B is not affected by wallet A changes", () => {
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "XLM");
+    expect(usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_B)).not.toContain("XLM");
+  });
+
+  it("each wallet can have a different set of hidden assets", () => {
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "XLM");
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_B, "AQUA");
+    expect(usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_A)).toEqual(["XLM"]);
+    expect(usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_B)).toEqual(["AQUA"]);
+  });
+
+  it("clearHidden removes all hidden assets for the given wallet", () => {
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "XLM");
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "USDC");
+    usePortfolioVisibilityStore.getState().clearHidden(WALLET_A);
+    expect(usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_A)).toEqual([]);
+  });
+
+  it("clearHidden does not affect other wallets", () => {
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "XLM");
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_B, "AQUA");
+    usePortfolioVisibilityStore.getState().clearHidden(WALLET_A);
+    expect(usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_B)).toContain("AQUA");
+  });
+
+  it("multiple assets can be hidden for the same wallet", () => {
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "XLM");
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "USDC");
+    usePortfolioVisibilityStore.getState().hideAsset(WALLET_A, "AQUA");
+    const hidden = usePortfolioVisibilityStore.getState().hiddenSymbols(WALLET_A);
+    expect(hidden).toHaveLength(3);
+    expect(hidden).toEqual(expect.arrayContaining(["XLM", "USDC", "AQUA"]));
   });
 });
