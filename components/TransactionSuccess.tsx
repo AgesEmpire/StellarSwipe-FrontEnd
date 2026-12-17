@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useCallback } from "react";
+import { useEffect, useCallback, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { CheckCircle, ArrowRight, Eye, X, Bell, BellOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,8 @@ const AUTO_DISMISS_MS = 8000;
 
 export function TransactionSuccess() {
   const { success, showSuccess, clearSuccess } = useTransactionStore();
+  const [receiptPreview, setReceiptPreview] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const { alertsEnabled, toggleAlerts, categoryPreferences } =
     useNotificationPreference();
 
@@ -24,6 +26,42 @@ export function TransactionSuccess() {
     () => clearSuccess(),
     [clearSuccess]
   );
+
+  const receiptText = useMemo(() => {
+    if (!success) return "";
+    const status = success.status === "LEDGER_CONFIRMED"
+      ? "Ledger-confirmed"
+      : "Submitted";
+    return [
+      "StellarSwipe trade receipt",
+      `Status: ${status}`,
+      `Asset: ${success.token}`,
+      `Amount: ${success.amount}`,
+      `Price: ${success.price}`,
+      `Fee: ${success.fee}`,
+      `Transaction: ${success.hash}`,
+      `Time: ${new Date(success.timestamp).toLocaleString()}`,
+    ].join("\n");
+  }, [success]);
+
+  const handleCopyReceipt = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(receiptText);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("error");
+    }
+  }, [receiptText]);
+
+  const handleDownloadReceipt = useCallback(() => {
+    const blob = new Blob([receiptText], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `stellarswipe-receipt-${success?.timestamp ?? Date.now()}.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [receiptText, success]);
 
   useEffect(() => {
     if (!showSuccess || !success) return;
@@ -46,6 +84,13 @@ export function TransactionSuccess() {
     const timer = setTimeout(clearSuccess, AUTO_DISMISS_MS);
     return () => clearTimeout(timer);
   }, [showSuccess, clearSuccess]);
+
+  useEffect(() => {
+    if (showSuccess) {
+      setReceiptPreview(true);
+      setCopyStatus("idle");
+    }
+  }, [showSuccess, success?.timestamp]);
 
   if (!success) return null;
 
@@ -137,7 +182,7 @@ export function TransactionSuccess() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.2 }}
             >
-              Trade Executed
+              Trade Receipt
             </motion.h2>
             <motion.p
               className="mb-6 text-center text-sm text-foreground-muted"
@@ -145,7 +190,9 @@ export function TransactionSuccess() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.25 }}
             >
-              Your swap completed successfully
+              {success.status === "LEDGER_CONFIRMED"
+                ? "Ledger-confirmed trade"
+                : "Submitted — awaiting ledger confirmation"}
             </motion.p>
 
             <motion.div
@@ -173,6 +220,44 @@ export function TransactionSuccess() {
                 </a>
               </div>
             </motion.div>
+
+            {receiptPreview && (
+              <motion.section
+                aria-label="Trade receipt preview"
+                className="mb-4 rounded-xl border border-border bg-surface p-4"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+              >
+                <div className="mb-3 flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-foreground">Receipt preview</h3>
+                  <span className={`rounded-full px-2 py-1 text-[11px] font-medium ${
+                    success.status === "LEDGER_CONFIRMED"
+                      ? "bg-accent-success/15 text-accent-success"
+                      : "bg-accent-warning/15 text-accent-warning"
+                  }`}>
+                    {success.status === "LEDGER_CONFIRMED"
+                      ? "Ledger-confirmed"
+                      : "Submitted"}
+                  </span>
+                </div>
+                <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground-muted">
+                  {receiptText}
+                </pre>
+                <div className="mt-3 flex gap-2">
+                  <Button type="button" variant="outline" onClick={handleCopyReceipt} className="flex-1">
+                    {copyStatus === "copied" ? "Receipt copied" : "Copy receipt"}
+                  </Button>
+                  <Button type="button" onClick={handleDownloadReceipt} className="flex-1">
+                    Download receipt
+                  </Button>
+                </div>
+                {copyStatus === "error" && (
+                  <p role="alert" className="mt-2 text-xs text-accent-danger">
+                    Clipboard unavailable. Download the receipt instead.
+                  </p>
+                )}
+              </motion.section>
+            )}
 
             <motion.div
               className="flex flex-col gap-2 sm:flex-row"

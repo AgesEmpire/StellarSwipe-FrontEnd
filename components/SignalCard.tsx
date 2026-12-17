@@ -204,17 +204,26 @@ export function SignalCard({
   const bookmarkedLabel = isBookmarked ? "Remove bookmark" : "Bookmark signal";
 
   const currentPrice = executionPrice;
-  const deltaValue = parseFloat(
-    (price.executionPrice - currentPrice).toFixed(4)
-  );
-  const deltaPercent = currentPrice
-    ? parseFloat(((deltaValue / currentPrice) * 100).toFixed(2))
-    : 0;
-  const deltaLabel = `${deltaPercent >= 0 ? "+" : ""}${deltaPercent.toFixed(
-    2
-  )}%`;
-  const deltaAbsLabel = `${deltaValue >= 0 ? "+" : ""}${deltaValue.toFixed(4)}`;
-  const deltaPositive = deltaValue >= 0;
+  const referencePriceAvailable =
+    Number.isFinite(currentPrice) && currentPrice > 0;
+  const executableQuoteAvailable =
+    !stale && Number.isFinite(price.executionPrice) && price.executionPrice > 0;
+  const hasQuoteComparison = referencePriceAvailable && executableQuoteAvailable;
+  const deltaValue = hasQuoteComparison
+    ? parseFloat((price.executionPrice - currentPrice).toFixed(4))
+    : null;
+  const deltaPercent = hasQuoteComparison
+    ? parseFloat(((deltaValue! / currentPrice) * 100).toFixed(2))
+    : null;
+  const deltaLabel =
+    deltaPercent === null
+      ? "Unavailable"
+      : `${deltaPercent >= 0 ? "+" : ""}${deltaPercent.toFixed(2)}%`;
+  const deltaAbsLabel =
+    deltaValue === null
+      ? ""
+      : `${deltaValue >= 0 ? "+" : ""}${deltaValue.toFixed(4)}`;
+  const deltaPositive = (deltaValue ?? 0) >= 0;
 
   const { addView } = useRecentlyViewedStore();
 
@@ -649,8 +658,15 @@ export function SignalCard({
 
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div>
-                <p className="text-muted-foreground">Execution Price</p>
-                <p className="font-mono font-semibold">{fmt(executionPrice)}</p>
+                <p className="text-muted-foreground">Signal reference price</p>
+                <p className="font-mono font-semibold">
+                  {referencePriceAvailable ? fmt(executionPrice) : "Unavailable"}
+                </p>
+                {signalTimestamp && (
+                  <p className="mt-0.5 text-[11px] text-foreground-muted">
+                    Reference: {signalTimestamp.toLocaleString()}
+                  </p>
+                )}
               </div>
               <div>
                 <p className="text-muted-foreground">Confidence</p>
@@ -678,7 +694,7 @@ export function SignalCard({
 
             <div className="grid gap-3 rounded-2xl border border-white/10 bg-white/5 p-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
               <div className="space-y-1">
-                <p className="text-muted-foreground text-xs">Live delta</p>
+                <p className="text-muted-foreground text-xs">Executable quote / deviation</p>
                 <motion.div
                   animate={{
                     scale: flash && !decorativeMotionDisabled ? 1.02 : 1,
@@ -690,16 +706,29 @@ export function SignalCard({
                   }
                   className={cn(
                     "inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-semibold",
-                    deltaPositive
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : "bg-red-500/15 text-red-300"
+                    !hasQuoteComparison
+                      ? "bg-accent-warning/15 text-accent-warning"
+                      : deltaPositive
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-red-500/15 text-red-300"
                   )}
                 >
                   <span>{deltaLabel}</span>
-                  <span className="text-foreground-muted">
-                    ({deltaAbsLabel})
-                  </span>
+                  {hasQuoteComparison && (
+                    <span className="text-foreground-muted">
+                      ({deltaAbsLabel})
+                    </span>
+                  )}
                 </motion.div>
+                {executableQuoteAvailable ? (
+                  <p className="text-xs text-foreground-muted">
+                    Current executable quote: <span className="font-mono text-foreground">{fmt(price.executionPrice)}</span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-accent-warning">
+                    Current executable quote unavailable
+                  </p>
+                )}
               </div>
               <div className="text-right text-[11px] text-foreground-muted">
                 {stale ? (
@@ -708,10 +737,10 @@ export function SignalCard({
                     aria-live="polite"
                     className="text-accent-warning"
                   >
-                    Price may be outdated
+                    Quote stale · timestamp: {price.updatedAt.toLocaleString()}
                   </span>
                 ) : (
-                  relativeTime
+                  <>Quote: {relativeTime} · {price.updatedAt.toLocaleString()}</>
                 )}
               </div>
             </div>

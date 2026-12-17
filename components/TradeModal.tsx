@@ -15,6 +15,7 @@ import { usePriceFormat } from "@/hooks/usePriceFormat";
 import { validateTradeField } from "@/lib/tradeSchemas";
 import { useNetworkMismatch } from "@/components/NetworkMismatchBanner";
 import { GlossaryTerm } from "@/components/GlossaryTerm";
+import { useWalletStore } from "@/store/useWalletStore";
 
 type ModalStep = "input" | "review" | "optimistic";
 
@@ -24,6 +25,18 @@ export interface PositionDetails {
   amount: string;
   price: number;
   orderType: OrderType;
+  memo?: string;
+}
+
+export interface PreparedTransaction {
+  walletAddress?: string;
+  network?: string;
+  fromAsset?: string;
+  destinationAsset?: string;
+  destination?: string;
+  amount?: string;
+  fee?: string;
+  price?: number;
 }
 
 interface TradeModalProps {
@@ -33,6 +46,9 @@ interface TradeModalProps {
   walletBalance?: number;
   marketPrice?: number;
   portfolioBalance?: number;
+  preparedTransaction?: PreparedTransaction;
+  destinationAsset?: string;
+  destination?: string;
 }
 
 const mockBuildTx = (_order: object) =>
@@ -49,6 +65,9 @@ export function TradeModal({
   walletBalance = 250,
   marketPrice = 0.4821,
   portfolioBalance = 0,
+  preparedTransaction,
+  destinationAsset = "USDC",
+  destination,
 }: TradeModalProps) {
   const [step, setStep] = useState<ModalStep>("input");
   const [type, setType] = useState<OrderType>("LIMIT");
@@ -60,9 +79,11 @@ export function TradeModal({
   const [touched, setTouched] = useState({ limitPrice: false, amount: false });
   // Slippage warning: shown when estimated slippage exceeds threshold
   const [slippageAcknowledged, setSlippageAcknowledged] = useState(false);
+  const [memo, setMemo] = useState("");
   // Stores the failure message when on-chain confirmation fails after optimistic success
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const { isDemoMode } = useDemoModeStore();
+  const walletAddress = useWalletStore((state) => state.activePublicKey);
   const { enabled: positionLimitEnabled, percentage: positionLimitPercentage } =
     usePositionLimitStore();
   const {
@@ -132,7 +153,8 @@ export function TradeModal({
     submitting ||
     hasErrors ||
     showSlippageWarning ||
-    networkMismatch;
+    networkMismatch ||
+    !!preparedMismatch;
 
   // Reset form state when modal opens
   useEffect(() => {
@@ -199,7 +221,7 @@ export function TradeModal({
   );
 
   const handleConfirm = useCallback(async () => {
-    if (disabled) return;
+    if (disabled || preparedMismatch) return;
     // Guard: ignore if a confirmation is already in-flight
     if (confirmInFlightRef.current) return;
     confirmInFlightRef.current = true;
@@ -211,7 +233,7 @@ export function TradeModal({
       await mockBuildTx({ type, price, amount, stopLoss, positionLimit });
       setSubmitting(false);
       confirmInFlightRef.current = false;
-      onConfirm ? onConfirm({ amount, price, orderType: type }) : onClose();
+      onConfirm ? onConfirm({ amount, price, orderType: type, memo: memo.trim() || undefined }) : onClose();
     } catch (err) {
       // Rollback: revert to review step and surface a distinct failure message
       setSubmitting(false);
@@ -231,6 +253,8 @@ export function TradeModal({
     onClose,
     onConfirm,
     disabled,
+    preparedMismatch,
+    memo,
   ]);
 
   // Announce order-type changes to screen readers via live region
@@ -251,6 +275,21 @@ export function TradeModal({
   const parsedNetworkFeeXLM = parseFloat(networkFee.split(" ")[0]) || 0;
   const networkFeeUSDC = parsedNetworkFeeXLM * (marketPrice || price || 0);
   const netAmount = Math.max(0, total - tradeFee - networkFeeUSDC);
+  const preparedMismatch = useMemo(() => {
+    if (!preparedTransaction) return null;
+    const mismatches: string[] = [];
+    if (preparedTransaction.walletAddress && walletAddress &&
+      preparedTransaction.walletAddress !== walletAddress) mismatches.push("wallet");
+    if (preparedTransaction.network && appNetwork &&
+      preparedTransaction.network.toUpperCase() !== appNetwork.toUpperCase()) mismatches.push("network");
+    if (preparedTransaction.fromAsset && preparedTransaction.fromAsset !== "XLM") mismatches.push("source asset");
+    if (preparedTransaction.destinationAsset && preparedTransaction.destinationAsset !== destinationAsset) mismatches.push("destination asset");
+    if (preparedTransaction.destination && destination && preparedTransaction.destination !== destination) mismatches.push("destination");
+    if (preparedTransaction.amount && preparedTransaction.amount !== amount) mismatches.push("amount");
+    if (preparedTransaction.fee && preparedTransaction.fee !== networkFee) mismatches.push("fee");
+    if (preparedTransaction.price !== undefined && Math.abs(preparedTransaction.price - price) > 0.0000001) mismatches.push("price");
+    return mismatches.length ? mismatches : null;
+  }, [preparedTransaction, walletAddress, appNetwork, destinationAsset, destination, amount, networkFee, price]);
 
   return (
     <AnimatePresence>
@@ -647,6 +686,51 @@ export function TradeModal({
                       your position
                     </span>
                   </div>
+
+                  {/* Stellar memos are public ledger data */}
+                  <div>
+                    <label
+                      htmlFor="trade-memo"
+                      className="mb-1 block text-xs text-foreground-muted"
+                    >
+                      Memo <span className="text-foreground-subtle">(optional)</span>
+                    </label>
+                    <input
+                      id="trade-memo"
+                      type="text"
+                      value={memo}
+                      maxLength={28}
+                      onChange={(event) => setMemo(event.target.value)}
+                      placeholder="Add a public memo"
+                      className="w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground placeholder-foreground-subtle focus:border-ring focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                    {memo.trim() && (
+                      <div
+                        role="note"
+                        className="mt-2 rounded-lg border border-accent-warning/30 bg-accent-warning/10 p-3"
+                      >
+                        <p className="text-xs text-foreground">
+                          Stellar memos are public ledger data. They are not private or encrypted.
+                        </p>
+                        <div className="mt-2 flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => document.getElementById("trade-memo")?.focus()}
+                            className="rounded border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-foreground/5"
+                          >
+                            Edit memo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMemo("")}
+                            className="rounded border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-foreground/5"
+                          >
+                            Remove memo
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Fee disclosure */}
@@ -715,6 +799,15 @@ export function TradeModal({
                     </div>
                   )}
 
+                  {preparedMismatch && (
+                    <div role="alert" className="rounded-lg border border-accent-danger/40 bg-accent-danger/10 p-3 text-sm">
+                      <p className="font-medium text-accent-danger">Transaction changed</p>
+                      <p className="mt-1 text-xs text-foreground-muted">
+                        The prepared transaction differs from this review: {preparedMismatch.join(", ")}. Return to edit or cancel.
+                      </p>
+                    </div>
+                  )}
+
                   <p className="text-xs text-foreground-muted mb-3">
                     Review your order before confirming. Use Back to edit.
                   </p>
@@ -725,6 +818,23 @@ export function TradeModal({
                       <span className="text-foreground-muted">Order type</span>
                       <span className="font-medium text-foreground">
                         {type === "LIMIT" ? "Limit" : "Market"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <span className="text-foreground-muted">Wallet</span>
+                      <span className="max-w-[220px] truncate font-mono font-medium text-foreground">
+                        {walletAddress ?? "Not connected"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <span className="text-foreground-muted">Network</span>
+                      <span className="font-medium text-foreground">{appNetwork}</span>
+                    </div>
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <span className="text-foreground-muted">Asset / destination</span>
+                      <span className="text-right font-mono font-medium text-foreground">
+                        XLM → {destinationAsset}
+                        {destination ? <span className="block max-w-[220px] truncate text-xs">{destination}</span> : null}
                       </span>
                     </div>
                     <div className="flex items-center justify-between px-3 py-2">
@@ -741,6 +851,12 @@ export function TradeModal({
                           : `${limitPrice} USDC`}
                       </span>
                     </div>
+                    {memo.trim() && (
+                      <div className="flex items-start justify-between px-3 py-2">
+                        <span className="text-foreground-muted">Memo</span>
+                        <span className="max-w-[220px] break-words text-right font-mono text-foreground">{memo.trim()}</span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between px-3 py-2">
                       <span className="text-foreground-muted">Total</span>
                       <span className="font-mono font-medium text-foreground">

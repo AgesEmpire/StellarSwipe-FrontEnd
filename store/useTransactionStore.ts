@@ -11,6 +11,7 @@ export interface TransactionDetails {
   fee: string;
   token: string;
   timestamp: number;
+  status?: "SUBMITTED" | "LEDGER_CONFIRMED";
 }
 
 export interface TransactionHistoryItem extends TransactionDetails {

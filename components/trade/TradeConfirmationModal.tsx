@@ -26,6 +26,38 @@ export interface TradeConfirmationDetails {
   expiry?: string;
   /** Used to simulate a deliberate visual regression for testing */
   _visualRegressionTest?: boolean;
+  walletAddress?: string;
+  network?: string;
+  destination?: string;
+  memo?: string;
+  preparedTransaction?: {
+    walletAddress?: string;
+    network?: string;
+    fromAsset?: string;
+    destinationAsset?: string;
+    destination?: string;
+    amount?: string;
+    fee?: string;
+  };
+}
+
+export function getPreparedTransactionMismatches(
+  details: TradeConfirmationDetails
+): string[] {
+  const prepared = details.preparedTransaction;
+  if (!prepared) return [];
+  const mismatches: string[] = [];
+  if (prepared.walletAddress && details.walletAddress &&
+    prepared.walletAddress !== details.walletAddress) mismatches.push("wallet");
+  if (prepared.network && details.network &&
+    prepared.network.toUpperCase() !== details.network.toUpperCase()) mismatches.push("network");
+  if (prepared.fromAsset && prepared.fromAsset !== details.fromSymbol) mismatches.push("source asset");
+  if (prepared.destinationAsset && prepared.destinationAsset !== details.toSymbol) mismatches.push("destination asset");
+  if (prepared.destination && details.destination &&
+    prepared.destination !== details.destination) mismatches.push("destination");
+  if (prepared.amount && prepared.amount !== details.fromAmount) mismatches.push("amount");
+  if (prepared.fee && prepared.fee !== details.networkFee) mismatches.push("fee");
+  return mismatches;
 }
 
 export interface TradeConfirmationModalProps {
@@ -58,7 +90,12 @@ export function TradeConfirmationModal({
     platformFee = "0.1%",
     expiry,
     _visualRegressionTest = false,
+    walletAddress,
+    network,
+    destination,
+    memo,
   } = details;
+  const mismatches = getPreparedTransactionMismatches(details);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -133,6 +170,12 @@ export function TradeConfirmationModal({
                 Order Details
               </h2>
               <dl className="rounded-xl border p-3 sm:p-4 space-y-2.5 text-sm">
+                {walletAddress && <Row label="Wallet" value={walletAddress} />}
+                {network && <Row label="Network" value={network} />}
+                <Row label="Source asset" value={fromSymbol} />
+                <Row label="Destination asset" value={toSymbol} />
+                {destination && <Row label="Destination" value={destination} />}
+                <Row label="Amount" value={`${fromAmount} ${fromSymbol}`} />
                 <Row
                   label={
                     orderType === "limit" ? "Limit price" : "Exchange rate"
@@ -173,6 +216,32 @@ export function TradeConfirmationModal({
               </dl>
             </section>
 
+            {mismatches.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm"
+              >
+                <p className="font-medium text-destructive">Transaction mismatch</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Prepared transaction differs: {mismatches.join(", ")}. Progress is blocked.
+                </p>
+              </div>
+            )}
+
+            {memo?.trim() && (
+              <section aria-labelledby="memo-review-heading">
+                <h2 id="memo-review-heading" className="mb-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+                  Public memo
+                </h2>
+                <div className="rounded-xl border p-3">
+                  <p className="break-words font-mono text-sm">{memo.trim()}</p>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Public ledger data. Memos are not private or encrypted.
+                  </p>
+                </div>
+              </section>
+            )}
+
             {/* Fee disclosure */}
             <div
               className="rounded-xl border border-border bg-muted/20 px-4 py-3 text-sm"
@@ -196,7 +265,7 @@ export function TradeConfirmationModal({
           <div className="border-t bg-background px-4 pb-6 pt-3 sm:px-6 sm:pb-4">
             <Button
               onClick={onConfirm}
-              disabled={isSubmitting}
+              disabled={isSubmitting || mismatches.length > 0}
               className="h-12 w-full text-base font-semibold sm:h-11"
             >
               {isSubmitting
