@@ -2,13 +2,15 @@
 
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { usePortfolio } from "@/hooks/usePortfolio";
+import { usePrivacyStore, PRIVACY_MASK } from "@/store/usePrivacyStore";
 import { TrendingUp, TrendingDown } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { PnLWidgetSkeleton } from "@/components/DashboardWidgetSkeletons";
+import { PortfolioEmptyState } from "@/components/PortfolioEmptyState";
+import { ProfitLossStatus } from "@/components/ProfitLossStatus";
 
 export function PnLWidget() {
-  const { totalRealizedPnL, totalUnrealizedPnL, totalValue, isLoading } =
-    usePortfolio();
+  const { totalRealizedPnL, totalUnrealizedPnL, totalValue, isLoading, assets } = usePortfolio();
+  const { privacyMode } = usePrivacyStore();
 
   const totalPnL = totalRealizedPnL + totalUnrealizedPnL;
   const portfolioReturn =
@@ -21,16 +23,42 @@ export function PnLWidget() {
     n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const sign = (n: number) => (n >= 0 ? "+" : "");
 
+  /** Mask a string if privacy mode is on. */
+  const mask = (v: string) => (privacyMode ? PRIVACY_MASK : v);
+
   if (isLoading) {
-    return <PnLWidgetSkeleton />;
+    return (
+      <Card className="w-full">
+        <CardHeader>
+          <h2 className="text-base font-semibold text-foreground">P&amp;L Overview</h2>
+        </CardHeader>
+        <CardContent>
+          <div className="flex h-32 items-center justify-center">
+            <p className="text-sm text-muted-foreground">Loading P&amp;L data...</p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // Empty state: no assets yet
+  if (!assets || assets.length === 0) {
+    return (
+      <Card className="w-full">
+        <CardHeader>
+          <h2 className="text-base font-semibold text-foreground">P&amp;L Overview</h2>
+        </CardHeader>
+        <CardContent className="p-0">
+          <PortfolioEmptyState variant="pnl" />
+        </CardContent>
+      </Card>
+    );
   }
 
   return (
     <Card className="w-full">
       <CardHeader>
-        <h2 className="text-base font-semibold text-foreground">
-          P&L Overview
-        </h2>
+        <h2 className="text-base font-semibold text-foreground">P&amp;L Overview</h2>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {/*
@@ -41,19 +69,19 @@ export function PnLWidget() {
           <tbody>
             <tr>
               <th scope="row">Total P&L</th>
-              <td>{sign(totalPnL)}{fmtCurrency(totalPnL)}</td>
+              <td>{mask(`${sign(totalPnL)}${fmtCurrency(totalPnL)}`)}</td>
             </tr>
             <tr>
               <th scope="row">Portfolio return</th>
-              <td>{sign(portfolioReturn)}{portfolioReturn.toFixed(2)}%</td>
+              <td>{mask(`${sign(portfolioReturn)}${portfolioReturn.toFixed(2)}%`)}</td>
             </tr>
             <tr>
               <th scope="row">Realized P&L</th>
-              <td>{sign(totalRealizedPnL)}{totalRealizedPnL.toLocaleString()}</td>
+              <td>{mask(`${sign(totalRealizedPnL)}${totalRealizedPnL.toLocaleString()}`)}</td>
             </tr>
             <tr>
               <th scope="row">Unrealized P&L</th>
-              <td>{sign(totalUnrealizedPnL)}{totalUnrealizedPnL.toLocaleString()}</td>
+              <td>{mask(`${sign(totalUnrealizedPnL)}${totalUnrealizedPnL.toLocaleString()}`)}</td>
             </tr>
           </tbody>
         </table>
@@ -64,7 +92,6 @@ export function PnLWidget() {
             "rounded-lg p-4",
             isPositive ? "bg-green-500/10" : "bg-red-500/10"
           )}
-          aria-hidden="true"
         >
           <div className="flex items-center gap-2 mb-2">
             {isPositive ? (
@@ -72,7 +99,7 @@ export function PnLWidget() {
             ) : (
               <TrendingDown size={18} className="text-red-600" aria-hidden="true" />
             )}
-            <p className="text-sm text-muted-foreground">Total P&L</p>
+            <p className="text-sm text-muted-foreground">Total P&amp;L</p>
           </div>
           <p
             className={cn(
@@ -80,8 +107,12 @@ export function PnLWidget() {
               isPositive ? "text-green-600" : "text-red-600"
             )}
           >
-            {sign(totalPnL)}{fmtCurrency(totalPnL)}
+            {mask(`${isPositive ? "+" : ""}${totalPnL.toLocaleString("en-US", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}`)}
           </p>
+          <ProfitLossStatus value={totalPnL} masked={privacyMode} className="mt-2" />
         </div>
 
         {/* Portfolio Return Percentage */}
@@ -90,7 +121,6 @@ export function PnLWidget() {
             "rounded-lg p-4",
             isPositive ? "bg-green-500/10" : "bg-red-500/10"
           )}
-          aria-hidden="true"
         >
           <p className="text-sm text-muted-foreground mb-2">Portfolio Return</p>
           <p
@@ -99,27 +129,29 @@ export function PnLWidget() {
               isPositive ? "text-green-600" : "text-red-600"
             )}
           >
-            {sign(portfolioReturn)}{portfolioReturn.toFixed(2)}%
+            {mask(`${isPositive ? "+" : ""}${portfolioReturn.toFixed(2)}%`)}
           </p>
+          <ProfitLossStatus value={totalPnL} masked={privacyMode} className="mt-2" />
         </div>
 
         {/* Realized and Unrealized breakdown */}
-        <div className="grid grid-cols-2 gap-3" aria-hidden="true">
+        <div className="grid grid-cols-2 gap-3">
           <div
             className={cn(
               "rounded-lg p-3",
               isPositiveRealized ? "bg-green-500/10" : "bg-red-500/10"
             )}
           >
-            <p className="text-xs text-muted-foreground mb-1">Realized P&L</p>
+            <p className="text-xs text-muted-foreground mb-1">Realized P&amp;L</p>
             <p
               className={cn(
                 "text-lg font-semibold",
                 isPositiveRealized ? "text-green-600" : "text-red-600"
               )}
             >
-              {sign(totalRealizedPnL)}{totalRealizedPnL.toLocaleString()}
+              {mask(`${isPositiveRealized ? "+" : ""}${totalRealizedPnL.toLocaleString()}`)}
             </p>
+            <ProfitLossStatus value={totalRealizedPnL} masked={privacyMode} className="mt-2" />
           </div>
           <div
             className={cn(
@@ -127,15 +159,16 @@ export function PnLWidget() {
               isPositiveUnrealized ? "bg-green-500/10" : "bg-red-500/10"
             )}
           >
-            <p className="text-xs text-muted-foreground mb-1">Unrealized P&L</p>
+            <p className="text-xs text-muted-foreground mb-1">Unrealized P&amp;L</p>
             <p
               className={cn(
                 "text-lg font-semibold",
                 isPositiveUnrealized ? "text-green-600" : "text-red-600"
               )}
             >
-              {sign(totalUnrealizedPnL)}{totalUnrealizedPnL.toLocaleString()}
+              {mask(`${isPositiveUnrealized ? "+" : ""}${totalUnrealizedPnL.toLocaleString()}`)}
             </p>
+            <ProfitLossStatus value={totalUnrealizedPnL} masked={privacyMode} className="mt-2" />
           </div>
         </div>
       </CardContent>

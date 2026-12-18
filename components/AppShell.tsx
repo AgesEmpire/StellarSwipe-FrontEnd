@@ -12,7 +12,6 @@ import { PortfolioSummaryCards } from "@/components/PortfolioSummaryCards";
 import { OnChainConfirmationStatus } from "@/components/OnChainConfirmationStatus";
 import { TransactionActivityFeed } from "@/components/TransactionActivityFeed";
 import { PositionStopLossControl } from "@/components/PositionStopLossControl";
-import { OnboardingFlow } from "@/components/OnboardingFlow";
 import { NetworkErrorState } from "@/components/NetworkErrorState";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { SignalCard } from "@/components/SignalCard";
@@ -20,6 +19,8 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { PortfolioErrorBoundary } from "@/components/PortfolioErrorBoundary";
 import { SignalFeedErrorBoundary } from "@/components/signal/SignalFeedErrorBoundary";
 import { useFocusReturn } from "@/hooks/useFocusReturn";
+import { PrivacyToggle } from "@/components/PrivacyToggle";
+import { RestartWalkthroughButton } from "@/components/RestartWalkthroughButton";
 
 // Heavy/optional panels deferred out of the initial /app bundle — they're
 // not needed for first paint (modals only open on interaction, charts and
@@ -167,6 +168,8 @@ export function AppShell({ children }: AppShellProps) {
             <p className="hidden text-sm font-mono text-foreground-muted sm:block">
               {publicKey?.slice(0, 8)}...{publicKey?.slice(-8)}
             </p>
+            <PrivacyToggle size="sm" />
+            <RestartWalkthroughButton />
             <WalletDropdown />
           </div>
         </header>
@@ -203,6 +206,7 @@ export function AppShell({ children }: AppShellProps) {
                     onTrade={handleTrade}
                     providerStake={50000}
                     providerReputation={85}
+                    walletMissing={!connected}
                     portfolioBalance={portfolioBalance}
                   />
                   <div className="flex gap-3">

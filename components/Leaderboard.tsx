@@ -53,7 +53,7 @@ export const Leaderboard: React.FC = () => {
 
   if (error) {
     return (
-      <div className="text-red-500 p-4">
+      <div className="text-accent-danger p-4">
         Failed to load leaderboard: {error}
       </div>
     );
@@ -61,31 +61,27 @@ export const Leaderboard: React.FC = () => {
 
   return (
     <section className="max-w-5xl mx-auto p-4">
-      <h1 className="text-3xl font-bold mb-6 text-center bg-gradient-to-r from-indigo-500 to-purple-600 text-transparent bg-clip-text">
+      <h1 className="text-3xl font-bold mb-6 text-center bg-gradient-to-r from-accent-market to-accent-primary text-transparent bg-clip-text">
         Community Leaderboard
       </h1>
 
-      <div
-        className="flex gap-1 mb-6 border-b border-gray-200"
-        role="tablist"
-        aria-label="Leaderboard time range"
-      >
+      <nav aria-label="Leaderboard time period" className="mb-6 flex justify-center gap-2">
         {PERIOD_TABS.map((tab) => (
           <button
             key={tab.value}
-            role="tab"
-            aria-selected={period === tab.value}
+            type="button"
             onClick={() => setPeriod(tab.value)}
-            className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+            aria-pressed={period === tab.value}
+            className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
               period === tab.value
-                ? "border-indigo-500 text-indigo-600"
-                : "border-transparent text-gray-500 hover:text-gray-700"
+                ? "bg-primary text-primary-foreground"
+                : "bg-foreground/10 text-foreground hover:bg-foreground/20"
             }`}
           >
             {tab.label}
           </button>
         ))}
-      </div>
+      </nav>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {rankings.map((entry: LeaderboardEntry, idx: number) => {

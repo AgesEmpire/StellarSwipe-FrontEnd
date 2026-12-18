@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { traceWorker } from "@/src/tracing/worker-tracing.service";
-import * as Sentry from "@sentry/nextjs";
+import { PollerRepo, realClock } from "@/src/poller";
+import type { Clock, ScanResult } from "@/src/poller";
 
 export interface SignalPrice {
   executionPrice: number;
@@ -15,26 +16,7 @@ export type FetchSignalPrice = (
 
 type FlashColor = "up" | "down" | null;
 
-/** Cap for exponential backoff after repeated poll failures (1 minute). */
-export const SIGNAL_PRICE_MAX_BACKOFF_MS = 60_000;
-
-/**
- * Next polling delay after `consecutiveFailures` failed polls.
- * failures=0 → base; failures=1 → 2×base; failures=2 → 4×base; … capped at max.
- */
-export function computePollDelayMs(
-  intervalMs: number,
-  consecutiveFailures: number,
-  maxBackoffMs = SIGNAL_PRICE_MAX_BACKOFF_MS
-): number {
-  if (consecutiveFailures <= 0) return intervalMs;
-  const delay = intervalMs * 2 ** consecutiveFailures;
-  // Never back off to something shorter than the base interval, even when
-  // the base interval already exceeds the cap.
-  return Math.max(intervalMs, Math.min(maxBackoffMs, delay));
-}
-
-// Mock polling — replace with real WebSocket/API call
+// Mock price fetch — replace with real WebSocket / Horizon API call
 function mockFetchPrice(current: SignalPrice): SignalPrice {
   const delta = (Math.random() - 0.48) * 0.002;
   const newPrice = parseFloat((current.executionPrice + delta).toFixed(4));
@@ -51,88 +33,80 @@ function mockFetchPrice(current: SignalPrice): SignalPrice {
 }
 
 export interface UseSignalPriceOptions {
-  /** Override the price source (used by tests / real feed wiring). */
-  fetchPrice?: FetchSignalPrice;
+  intervalMs?: number;
+  /**
+   * Injected clock.  Defaults to the real wall-clock.
+   * Pass a `FakeClock` in tests to control time deterministically.
+   */
+  clock?: Clock;
 }
 
 export function useSignalPrice(
-  intervalMs = 3000,
-  options: UseSignalPriceOptions = {}
+  intervalMsOrOptions: number | UseSignalPriceOptions = 3000
 ) {
-  const { fetchPrice = mockFetchPrice } = options;
+  const options: UseSignalPriceOptions =
+    typeof intervalMsOrOptions === "number"
+      ? { intervalMs: intervalMsOrOptions }
+      : intervalMsOrOptions;
+
+  const intervalMs = options.intervalMs ?? 3000;
+  const clock = options.clock ?? realClock;
+
   const [price, setPrice] = useState<SignalPrice>({
     executionPrice: 0.4821,
     roi: 12.4,
     confidence: 78,
-    updatedAt: new Date(),
+    updatedAt: new Date(clock.now()),
   });
   const [flash, setFlash] = useState<FlashColor>(null);
   const [relativeTime, setRelativeTime] = useState("just now");
   const [stale, setStale] = useState(false);
   const prevRef = useRef(price);
-  const fetchPriceRef = useRef(fetchPrice);
-  fetchPriceRef.current = fetchPrice;
+  const pollerRef = useRef<PollerRepo | null>(null);
 
-  // Price polling with exponential backoff on consecutive failures
+  // Price polling via PollerRepo (clock-injectable)
   useEffect(() => {
-    let cancelled = false;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    let consecutiveFailures = 0;
-
-    const schedule = (delayMs: number) => {
-      timeoutId = setTimeout(runPoll, delayMs);
-    };
-
-    const runPoll = () => {
-      if (cancelled) return;
-
-      traceWorker("worker:signalPrice:poll", async () => {
-        const prev = prevRef.current;
-        const next = await fetchPriceRef.current(prev);
-
-        if (cancelled) return;
-
-        consecutiveFailures = 0;
-        setStale(false);
-        setPrice(next);
-
-        const dir =
-          next.executionPrice > prev.executionPrice
-            ? "up"
-            : next.executionPrice < prev.executionPrice
-            ? "down"
-            : null;
-        if (dir) {
-          setFlash(dir);
-          setTimeout(() => setFlash(null), 900);
-        }
-        prevRef.current = next;
-      })
-        .catch((err) => {
-          Sentry.captureException(err);
-          consecutiveFailures++;
-          setStale(true);
-        })
-        .finally(() => {
-          if (!cancelled) {
-            const nextDelay = computePollDelayMs(
-              intervalMs,
-              consecutiveFailures
-            );
-            schedule(nextDelay);
-          }
+    const poller = new PollerRepo(
+      async (_cursor, _clock): Promise<ScanResult> => {
+        await traceWorker("worker:signalPrice:poll", async () => {
+          setPrice((prev) => {
+            const next = mockFetchPrice(prev);
+            const dir =
+              next.executionPrice > prev.executionPrice
+                ? "up"
+                : next.executionPrice < prev.executionPrice
+                ? "down"
+                : null;
+            if (dir) {
+              setFlash(dir);
+              globalThis.setTimeout(() => setFlash(null), 900);
+            }
+            prevRef.current = next;
+            return next;
+          });
         });
-    };
+        return {
+          summary: "price polled",
+          latestEventAt: new Date(clock.now()).toISOString(),
+          rpcOk: true,
+          notifyOk: true,
+        };
+      },
+      { intervalMs, clock }
+    );
 
-    schedule(intervalMs);
+    pollerRef.current = poller;
+    poller.start();
 
     return () => {
-      cancelled = true;
-      if (timeoutId) clearTimeout(timeoutId);
+      poller.stop();
+      pollerRef.current = null;
     };
+    // clock is intentionally stable across renders; intervalMs drives re-creation
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intervalMs]);
 
-  // Relative timestamp — refreshes every 60s
+  // Relative timestamp — refreshes every 60 s (always uses realClock for display)
   useEffect(() => {
     const fmt = () => {
       const secs = Math.floor((Date.now() - price.updatedAt.getTime()) / 1000);

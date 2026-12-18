@@ -11,16 +11,21 @@ import { SignalFeedFilters } from "@/components/SignalFeedFilters";
 import { SignalSortControls } from "@/components/SignalSortControls";
 import { SignalFilterBottomSheet } from "@/components/SignalFilterBottomSheet";
 import { PricePrecisionToggle } from "@/components/PricePrecisionToggle";
-import { FeedDensityToggle } from "@/components/FeedDensityToggle";
+import { FeedDensityToggle, FeedLayoutToggle } from "@/components/FeedDensityToggle";
 import { useFeedDensityStore } from "@/store/useFeedDensityStore";
 import { ExpiredSignalBanner } from "@/components/ExpiredSignalBanner";
 import { useSignalFilterStore } from "@/store/useSignalFilterStore";
-import { useBookmarkStore } from "@/store/useBookmarkStore";
+import { useToastStore } from "@/store/useToastStore";
+import { useFollowedProvidersStore } from "@/store/useFollowedProvidersStore";
 import { useRecentlyViewedStore } from "@/store/useRecentlyViewedStore";
-import { useSnoozeStore, selectVisibleSignals } from "@/store/useSnoozeStore";
+import { useFeedVisitStore } from "@/store/useFeedVisitStore";
+import { useSnoozeStore } from "@/store/useSnoozeStore";
+import { useSignalExpiryStore } from "@/store/useSignalExpiryStore";
+import { useSignalExpiryWorker } from "@/hooks/useSignalExpiryWorker";
+import { selectActiveSignals } from "@/lib/signalExpiry";
 import { RecentlyViewedStrip } from "@/components/RecentlyViewedStrip";
 import type { Signal } from "@/lib/signals";
-import { Search, X, SlidersHorizontal } from "lucide-react";
+import { Search, SlidersHorizontal, X } from "lucide-react";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { SyncStatusIndicator } from "@/components/SyncStatusIndicator";
 import { RelativeTimestamp } from "@/components/RelativeTimestamp";
@@ -30,12 +35,17 @@ import { fetchSignals } from "@/lib/api";
 import { queryOptions } from "@/lib/queryOptions";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
+import { useSearchFilter } from "@/hooks/useSearchFilter";
 import {
   readPersistedSplitRatio,
   persistSplitRatio,
   clampSplitRatio,
   computeSplitRatioFromClientX,
 } from "@/lib/splitView";
+import { deriveSignalFeedLoading, buildShimmerDelays } from "@/lib/signalFeedLoading";
+import { findNewSinceDividerIndex } from "@/lib/signalFeedNewSince";
+import { PriceAlertForm } from "@/components/watchlist/PriceAlertForm";
+import { SignalRecommendations } from "@/components/SignalRecommendations";
 
 interface SignalResponse {
   items: Signal[];
@@ -49,6 +59,8 @@ const PAGE_SIZE = 10;
 const DESKTOP_BREAKPOINT = "(min-width: 1024px)";
 const MIN_LIST_PANE_WIDTH = 320;
 const MIN_DETAIL_PANE_WIDTH = 340;
+/** #1034: sessionStorage key holding the feed's saved scroll offset */
+const FEED_POSITION_STORAGE_KEY = "signal-feed-scroll-position";
 
 interface SignalFeedProps {
   /** Server-fetched first page — eliminates the client waterfall on initial load */
@@ -60,25 +72,31 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
   const feedRef = useRef<HTMLDivElement | null>(null);
   const parentRef = useRef<HTMLDivElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  /** Ref for the search input so we can focus it via keyboard shortcut */
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // #727: keep filters in sync with shareable URL parameters
   useFilterUrlSync();
 
-  // #99: provider search state (persisted in filter store)
-  const { direction, asset, provider, bookmarkedOnly, sortOrder, setProvider } =
-    useSignalFilterStore();
+  const {
+    direction,
+    asset,
+    provider,
+    bookmarkedOnly,
+    followedOnly,
+    setFollowedOnly,
+    reset: resetFilters,
+  } = useSignalFilterStore();
+  const followedProviders = useFollowedProvidersStore((s) => s.followedProviders);
   const density = useFeedDensityStore((s) => s.density);
-  const bookmarkedIds = useBookmarkStore((state) => state.bookmarks);
-  // #321: snoozed signals are hidden from the feed until their snooze elapses.
-  const snoozedMap = useSnoozeStore((state) => state.snoozed);
+  // #1033: card vs list presentation, persisted across navigation and reloads.
+  const layout = useFeedDensityStore((s) => s.layout);
   const pruneExpiredSnoozes = useSnoozeStore((state) => state.pruneExpired);
-  const [providerSearch, setProviderSearch] = useState(provider);
-  // #685: debounce the free-text search term used for filtering so a fast
-  // typist doesn't trigger a full re-filter of the signal list on every
-  // keystroke. The input itself still updates instantly via providerSearch.
-  const [debouncedSearch, setDebouncedSearch] = useState(provider);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const { addView } = useRecentlyViewedStore();
+  // #1089: boundary between signals seen on a previous visit and new ones.
+  const lastVisitAt = useFeedVisitStore((s) => s.lastVisitAt);
+  const startVisit = useFeedVisitStore((s) => s.startVisit);
   // Bumped on a timer so expired snoozes are re-evaluated and signals return.
   const [snoozeTick, setSnoozeTick] = useState(0);
 
@@ -87,6 +105,19 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
   const [isDesktop, setIsDesktop] = useState(false);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [selectedSignalId, setSelectedSignalId] = useState<string | null>(null);
+
+  // Calculate viewport count for skeleton rendering (based on container height / estimated row height)
+  const [viewportCount, setViewportCount] = useState(3);
+  const [feedHeight, setFeedHeight] = useState(0);
+
+  useEffect(() => {
+    const container = parentRef.current;
+    if (!container) return;
+    const height = container.clientHeight;
+    setFeedHeight(height);
+    const rowHeight = layout === "list" ? 96 : density === "compact" ? 180 : 280;
+    setViewportCount(Math.max(1, Math.ceil(height / rowHeight)));
+  }, [density, layout]);
 
   const {
     data,
@@ -133,112 +164,112 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
     [data]
   );
 
-  // Reflect external provider changes (URL restore, back/forward, reset).
-  useEffect(() => {
-    setProviderSearch((current) => (current === provider ? current : provider));
-  }, [provider]);
-
-  useEffect(() => {
-    const handle = setTimeout(() => setDebouncedSearch(providerSearch), 150);
-    return () => clearTimeout(handle);
-  }, [providerSearch]);
+  // Expiry runs on its own schedule; expired signals drop out of the active feed.
+  const expiredSignals = useSignalExpiryStore((state) => state.expired);
+  useSignalExpiryWorker(allSignals);
+  const activeSignals = useMemo(
+    () => selectActiveSignals(allSignals, expiredSignals),
+    [allSignals, expiredSignals]
+  );
 
   const availableProviders = useMemo(
-    () => [...new Set(allSignals.map((s) => s.ticker))].sort(),
+    () =>
+      [
+        ...new Set(
+          allSignals
+            .map((s) => s.provider)
+            .filter((p): p is string => typeof p === "string" && p !== "")
+        ),
+      ].sort(),
     [allSignals]
   );
 
   const availableAssets = useMemo(
-    () => [...new Set(allSignals.map((s) => s.ticker))].sort(),
+    () => [...new Set(allSignals.map((s) => pairForTicker(s.ticker)))].sort(),
     [allSignals]
   );
 
-  const filteredSignals = useMemo<Signal[]>(() => {
-    let filtered = [...allSignals];
-    const searchTerm = debouncedSearch.trim().toLowerCase();
+  // #657 + #685: useSearchFilter centralises debounced search + filter logic.
+  const {
+    searchValue: providerSearch,
+    setSearchValue: handleProviderSearch,
+    clearSearch,
+    filteredSignals: signals,
+    filteredCount,
+    hasActiveFilters,
+    querySignature,
+  } = useSearchFilter({ signals: activeSignals, snoozeTick });
 
-    if (direction !== "ALL") {
-      filtered = filtered.filter((s) => s.action === direction);
-    }
-
-    if (asset.trim()) {
-      const query = asset.trim().toLowerCase();
-      filtered = filtered.filter((s) => s.ticker.toLowerCase().includes(query));
-    }
-
-    if (provider.trim()) {
-      const query = provider.trim().toLowerCase();
-      filtered = filtered.filter((s) => s.ticker.toLowerCase().includes(query));
-    }
-
-    if (searchTerm) {
-      filtered = filtered.filter(
-        (s) =>
-          s.ticker.toLowerCase().includes(searchTerm) ||
-          s.details.toLowerCase().includes(searchTerm) ||
-          s.action.toLowerCase().includes(searchTerm)
-      );
-    }
-
-    if (bookmarkedOnly) {
-      filtered = filtered.filter((s) => bookmarkedIds.includes(s.id));
-    }
-
-    // #321: hide signals that are currently snoozed; they re-appear once the
-    // snooze expires (snoozeTick forces this to re-run periodically).
-    filtered = selectVisibleSignals(filtered, snoozedMap);
-
-    return filtered;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    allSignals,
-    direction,
-    asset,
-    provider,
-    debouncedSearch,
-    bookmarkedOnly,
-    bookmarkedIds,
-    snoozedMap,
-    snoozeTick,
-  ]);
-
-  const signals = useMemo<Signal[]>(() => {
-    const copy = [...filteredSignals];
-    if (sortOrder === "latest") {
-      copy.sort(
-        (a, b) =>
-          new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-      );
-    } else if (sortOrder === "hot") {
-      // Best Performing: newest signals with highest confidence
-      copy.sort(
-        (a, b) =>
-          b.confidence - a.confidence ||
-          new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-      );
-    } else if (sortOrder === "confidence") {
-      // Confidence: strictly by confidence score descending
-      copy.sort((a, b) => b.confidence - a.confidence);
-    } else if (sortOrder === "relevant") {
-      // Relevant: BUY/SELL before HOLD, then by confidence
-      const actionWeight = (s: Signal) => (s.action === "HOLD" ? 0 : 1);
-      copy.sort(
-        (a, b) =>
-          actionWeight(b) - actionWeight(a) || b.confidence - a.confidence
-      );
-    }
-    return copy;
-  }, [filteredSignals, sortOrder]);
+  // #1036: one-action reset for every non-default feed filter.
+  const enqueueToast = useToastStore((s) => s.enqueue);
+  const handleResetFilters = useCallback(() => {
+    resetFilters();
+    clearSearch();
+    enqueueToast({
+      tone: "info",
+      title: "Filters reset",
+      description: "Showing the default signal feed.",
+      duration: 4000,
+    });
+    refetch();
+  }, [resetFilters, clearSearch, enqueueToast, refetch]);
 
   const selectedSignal = useMemo(
     () => signals.find((signal) => signal.id === selectedSignalId) ?? null,
     [signals, selectedSignalId]
   );
 
+  // Other active signals for the same asset, drawn from the loaded feed pages
+  const relatedSignals = useMemo<Signal[]>(
+    () =>
+      selectedSignal
+        ? allSignals.filter(
+            (signal) =>
+              signal.ticker === selectedSignal.ticker &&
+              signal.id !== selectedSignal.id &&
+              signal.status === "Active"
+          )
+        : [],
+    [allSignals, selectedSignal]
+  );
+
+  const feedLoadingState = useMemo(
+    () =>
+      deriveSignalFeedLoading({
+        itemCount: allSignals.length,
+        isInitialLoading: isLoading,
+        isFetchingNextPage,
+        hasNextPage: !!hasNextPage,
+        viewportCount,
+      }),
+    [allSignals.length, isLoading, isFetchingNextPage, hasNextPage, viewportCount]
+  );
+
+  const shimmerDelays = useMemo(
+    () => buildShimmerDelays(feedLoadingState.skeletonCount),
+    [feedLoadingState.skeletonCount]
+  );
+
+  // #1089: the divider is computed from the boundary captured when this visit
+  // started, so it stays stable while the user browses and only moves on the
+  // next visit.
+  const [visitBoundary, setVisitBoundary] = useState<string | null>(null);
+
+  useEffect(() => {
+    const previousVisit = useFeedVisitStore.getState().lastVisitAt;
+    setVisitBoundary(previousVisit);
+    startVisit();
+  }, [startVisit]);
+
+  const newSinceIndex = useMemo(
+    () => findNewSinceDividerIndex(signals, visitBoundary),
+    [signals, visitBoundary]
+  );
+
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
 
   // Virtual row configuration - estimate height based on typical signal card
-  const estimatedRowHeight = 280;
+  const estimatedRowHeight = layout === "list" ? 96 : 280;
 
   const virtualizer = useVirtualizer({
     count: signals.length,
@@ -251,6 +282,12 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
       [signals]
     ),
   });
+
+  // #1033: re-measure rows when the presentation changes so list rows collapse
+  // to their real height instead of keeping the card estimate.
+  useEffect(() => {
+    virtualizer.measure();
+  }, [layout, density, virtualizer]);
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const syncStatus = useSyncStatus(isFetching);
@@ -266,6 +303,19 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
     onRefresh: handlePullRefresh,
     disabled: isLoading, // Disable while initial load is in flight
   });
+
+  // #657: Cmd/Ctrl+K focuses the search bar from anywhere on the feed
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    document.addEventListener("keydown", handleGlobalKeyDown);
+    return () => document.removeEventListener("keydown", handleGlobalKeyDown);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -350,22 +400,10 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
     const container = parentRef.current;
     if (!container) return;
 
-    // Restore scroll position from sessionStorage
-    const STORAGE_KEY = "signal-feed-scroll-position";
-    try {
-      const savedPosition = sessionStorage.getItem(STORAGE_KEY);
-      if (savedPosition) {
-        const position = parseInt(savedPosition, 10);
-        container.scrollTop = position;
-      }
-    } catch (e) {
-      // Ignore storage errors
-    }
-
     // Save scroll position on unmount
     const handleScroll = () => {
       try {
-        sessionStorage.setItem(STORAGE_KEY, container.scrollTop.toString());
+        sessionStorage.setItem(FEED_POSITION_STORAGE_KEY, container.scrollTop.toString());
       } catch (e) {
         // Ignore storage errors
       }
@@ -376,12 +414,56 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
       container.removeEventListener("scroll", handleScroll);
       // Save final position on unmount
       try {
-        sessionStorage.setItem(STORAGE_KEY, container.scrollTop.toString());
+        sessionStorage.setItem(FEED_POSITION_STORAGE_KEY, container.scrollTop.toString());
       } catch (e) {
         // Ignore storage errors
       }
     };
   }, []);
+
+  // #1034: remember which query the saved position belongs to, so a query
+  // change starts the feed from the top instead of restoring a stale offset.
+  const lastQuerySignatureRef = useRef(querySignature);
+  useEffect(() => {
+    if (lastQuerySignatureRef.current === querySignature) return;
+    lastQuerySignatureRef.current = querySignature;
+    try {
+      sessionStorage.removeItem(FEED_POSITION_STORAGE_KEY);
+    } catch (e) {
+      // Ignore storage errors
+    }
+    const container = parentRef.current;
+    if (container) container.scrollTop = 0;
+  }, [querySignature]);
+
+  // #1034: restore the saved offset once the virtualized list has rendered
+  // enough rows to make that offset reachable. Focus is never moved here.
+  const restoredPositionRef = useRef(false);
+  useEffect(() => {
+    if (restoredPositionRef.current) return;
+    const container = parentRef.current;
+    if (!container || signals.length === 0) return;
+
+    let savedPosition = 0;
+    try {
+      savedPosition = parseInt(
+        sessionStorage.getItem(FEED_POSITION_STORAGE_KEY) ?? "0",
+        10
+      );
+    } catch (e) {
+      savedPosition = 0;
+    }
+    if (!Number.isFinite(savedPosition) || savedPosition <= 0) {
+      restoredPositionRef.current = true;
+      return;
+    }
+
+    // Wait until the virtualizer has measured enough rows to reach the offset.
+    if (container.scrollHeight - container.clientHeight < savedPosition) return;
+
+    container.scrollTop = savedPosition;
+    restoredPositionRef.current = true;
+  }, [signals.length, virtualizer, hasNextPage, isFetchingNextPage, loadMore]);
 
   // #321: periodically drop expired snoozes so snoozed signals are
   // automatically returned to the feed once their snooze period elapses.
@@ -427,15 +509,6 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
     return () => observer.disconnect();
   }, [hasNextPage, isFetchingNextPage, loadMore, autoLoadFailed, scrollEl]);
 
-  // #99: sync provider search to filter store
-  const handleProviderSearch = useCallback(
-    (value: string) => {
-      setProviderSearch(value);
-      setProvider(value);
-    },
-    [setProvider]
-  );
-
   return (
     <section
       ref={feedRef}
@@ -463,10 +536,22 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
             <PricePrecisionToggle />
             {/* Density toggle — persisted across sessions */}
             <FeedDensityToggle />
+            {/* #1033: card/list layout toggle — persisted across sessions */}
+            <FeedLayoutToggle />
           </div>
           {/* #574: last-updated / stale status, with a manual refresh action */}
           <div className="flex items-center gap-2">
             <SyncStatusIndicator status={syncStatus} />
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                aria-label="Reset all signal filters to defaults"
+                className="rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:border-sky-400/60 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              >
+                Reset filters
+              </button>
+            )}
             <button
               type="button"
               onClick={() => refetch()}
@@ -483,50 +568,71 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
             aria-live="polite"
             aria-atomic="true"
           >
-            {isFetching && !allSignals.length
+            {feedLoadingState.ariaBusy && !allSignals.length
               ? "Loading signals..."
-              : isFetching
+              : feedLoadingState.ariaBusy
               ? "Refreshing..."
               : "Scroll down to load more."}
           </div>
         </div>
       </div>
 
-      {/* #99: Provider search input */}
       <div className="mb-4">
+        <SignalRecommendations
+          signals={signals}
+          onSelectSignal={(signal) => setSelectedSignalId(signal.id)}
+        />
+      </div>
+
+      {/* #657: Search bar — prominent, sticky, with Cmd/Ctrl+K shortcut hint */}
+      <div className="sticky top-0 z-10 -mx-4 mb-4 bg-slate-950/95 px-4 pt-2 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
         <div className="relative flex items-center">
           <Search
             size={14}
-            className="absolute left-3 text-slate-500 pointer-events-none"
+            className="absolute left-3 text-slate-400 pointer-events-none"
             aria-hidden="true"
           />
           <input
+            ref={searchInputRef}
             type="search"
             value={providerSearch}
             onChange={(e) => handleProviderSearch(e.target.value)}
-            placeholder="Search provider / ticker…"
-            aria-label="Search signals by provider or ticker"
-            className="w-full rounded-full bg-white/5 border border-white/10 pl-8 pr-8 py-1.5 text-xs text-gray-300 placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500 hover:border-white/20 transition-colors"
+            placeholder="Search ticker, provider or signal… (⌘K)"
+            aria-label="Search signals by ticker, provider or description"
+            className="w-full rounded-full border border-white/15 bg-white/8 pl-8 pr-10 py-2 text-sm text-gray-200 placeholder-gray-500 shadow-sm shadow-slate-950/30 transition-all hover:border-white/25 focus:border-sky-500/60 focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
           />
-          {providerSearch && (
+          {providerSearch ? (
             <button
-              onClick={() => handleProviderSearch("")}
-              aria-label="Clear provider search"
+              onClick={clearSearch}
+              aria-label="Clear search"
               className="absolute right-3 text-slate-500 hover:text-slate-300 transition-colors"
             >
-              <X size={12} />
+              <X size={13} />
             </button>
+          ) : (
+            <kbd
+              aria-hidden="true"
+              className="absolute right-3 hidden items-center rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 sm:flex"
+            >
+              ⌘K
+            </kbd>
           )}
         </div>
-        {/* #99: show matching provider count */}
-        {providerSearch && (
-          <p className="mt-1 text-[11px] text-slate-500" aria-live="polite">
-            {t("signals.matching_count", {
-              count: signals.length,
-              query: providerSearch,
-            })}
-          </p>
-        )}
+        {/* Live result count below the search bar */}
+        <p
+          className="mt-1.5 text-[11px] text-slate-500"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {providerSearch
+            ? t("signals.matching_count", {
+                count: filteredCount,
+                query: providerSearch,
+              })
+            : hasActiveFilters
+            ? `${filteredCount} result${filteredCount !== 1 ? "s" : ""} match your filters`
+            : null}
+        </p>
       </div>
 
       {/* Filters — desktop: inline panel; mobile: bottom sheet trigger */}
@@ -541,18 +647,27 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
           >
             <SlidersHorizontal size={13} aria-hidden="true" />
             Filters
-            {(direction !== "ALL" ||
-              asset !== "" ||
-              provider !== "" ||
-              bookmarkedOnly ||
-              providerSearch.trim() !== "") && (
-              <span className="ml-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-sky-500 text-[10px] font-bold text-white">
+            {hasActiveFilters && (
+              <span
+                className="ml-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-sky-500 text-[10px] font-bold text-white transition-transform animate-in zoom-in-75 duration-150"
+                aria-label={`${
+                  [
+                    direction !== "ALL",
+                    asset !== "",
+                    provider !== "",
+                    bookmarkedOnly,
+                    followedOnly,
+                    providerSearch.trim() !== "",
+                  ].filter(Boolean).length
+                } active filters`}
+              >
                 {
                   [
                     direction !== "ALL",
                     asset !== "",
                     provider !== "",
                     bookmarkedOnly,
+                    followedOnly,
                     providerSearch.trim() !== "",
                   ].filter(Boolean).length
                 }
@@ -566,12 +681,26 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
           <SignalFeedFilters
             availableAssets={availableAssets}
             availableProviders={availableProviders}
+            filteredCount={filteredCount}
           />
         </div>
       </div>
 
       {/* Recently Viewed Strip */}
       <RecentlyViewedStrip />
+
+      {/* #1028: first-session walkthrough anchor — a deliberate decision point
+          that never submits a trade. */}
+      <div
+        data-tour="feed-decide"
+        className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-foreground-muted"
+      >
+        <span className="font-semibold text-foreground">Deciding?</span>
+        <span>
+          Bookmark, compare or dismiss a signal — no trade is placed from this
+          walkthrough.
+        </span>
+      </div>
 
       {/* Mobile bottom sheet */}
       <SignalFilterBottomSheet
@@ -602,7 +731,7 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
             }}
             className="max-h-[70vh] overflow-auto"
             role="feed"
-            aria-busy={isLoading}
+            aria-busy={feedLoadingState.ariaBusy}
             aria-label="Signal list"
             onKeyDown={(e) => {
               if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -621,7 +750,7 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
               next?.focus();
             }}
           >
-            {isLoading ? (
+            {feedLoadingState.showInitialSkeletons ? (
               <div
                 className="space-y-4"
                 role="status"
@@ -629,8 +758,12 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
                 aria-live="polite"
               >
                 <span className="sr-only">Loading signal feed…</span>
-                {Array.from({ length: 3 }).map((_, index) => (
-                  <SignalCardSkeleton key={index} />
+                {shimmerDelays.map((delay, index) => (
+                  <SignalCardSkeleton
+                    key={index}
+                    density={density}
+                    animationDelay={delay}
+                  />
                 ))}
               </div>
             ) : isError && signals.length === 0 ? (
@@ -639,18 +772,19 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
                 onRetry={() => refetch()}
               />
             ) : !isError && signals.length === 0 ? (
-              <SignalEmptyState
-                variant={
-                  direction !== "ALL" ||
-                  asset.trim() !== "" ||
-                  provider.trim() !== "" ||
-                  bookmarkedOnly ||
-                  providerSearch.trim() !== ""
-                    ? "no-results"
-                    : "no-signals"
-                }
-                onRefresh={() => refetch()}
-              />
+              followedOnly && followedProviders.length === 0 ? (
+                <SignalEmptyState
+                  variant="no-followed"
+                  onRefresh={() => refetch()}
+                  onClearFilters={() => setFollowedOnly(false)}
+                />
+              ) : (
+                <SignalEmptyState
+                  variant={hasActiveFilters ? "no-results" : "no-signals"}
+                  onRefresh={() => refetch()}
+                  onClearFilters={hasActiveFilters ? handleResetFilters : undefined}
+                />
+              )
             ) : (
               <div
                 style={{
@@ -680,6 +814,9 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
                     >
                       <article
                         tabIndex={0}
+                        data-tour={
+                          virtualRow.index === 0 ? "feed-review" : undefined
+                        }
                         onClick={() => {
                           addView(signal.id);
                           setSelectedSignalId(signal.id);
@@ -692,10 +829,15 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
                           isExpired ? ", expired" : ""
                         }. Use arrow keys to navigate between signals.`}
                         data-density={density}
-                        className={`rounded-3xl border border-white/10 bg-slate-950/90 shadow-sm shadow-slate-950/20 transition hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                          density === "compact"
-                            ? "p-2 sm:p-3 mb-2"
-                            : "p-4 sm:p-6 mb-4"
+                        data-layout={layout}
+                        className={`border border-white/10 bg-slate-950/90 shadow-sm shadow-slate-950/20 transition hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                          layout === "list"
+                            ? "mb-2 rounded-xl p-3 sm:p-4"
+                            : `rounded-3xl ${
+                                density === "compact"
+                                  ? "p-2 sm:p-3 mb-2"
+                                  : "p-4 sm:p-6 mb-4"
+                              }`
                         }`}
                       >
                         {isExpired && (
@@ -703,6 +845,18 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
                             <ExpiredSignalBanner onRefresh={() => refetch()} />
                           </div>
                         )}
+
+                        <div className="mb-3">
+                          <SignalCard
+                            pair={`${signal.ticker}/USDC`}
+                            action={signal.action === "SELL" ? "SELL" : "BUY"}
+                            confidence={signal.confidence}
+                            analysis={signal.details}
+                            timestamp={new Date(signal.timestamp)}
+                            providerName={signal.provider}
+                            expired={isExpired}
+                          />
+                        </div>
 
                         <div
                           className={
@@ -714,7 +868,11 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
                         >
                           <div
                             className={`flex flex-col sm:flex-row sm:items-center sm:justify-between ${
-                              density === "compact" ? "gap-2" : "gap-4"
+                              layout === "list"
+                                ? "gap-2"
+                                : density === "compact"
+                                ? "gap-2"
+                                : "gap-4"
                             }`}
                           >
                             <div>
@@ -762,7 +920,11 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
                           </div>
                           <p
                             className={`text-sm leading-6 text-foreground-muted ${
-                              density === "compact" ? "mt-2" : "mt-4"
+                              layout === "list"
+                                ? "mt-2 line-clamp-2"
+                                : density === "compact"
+                                ? "mt-2"
+                                : "mt-4"
                             }`}
                           >
                             {signal.details}
@@ -783,9 +945,9 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
               />
             )}
 
-            {!isLoading && isFetchingNextPage && (
-              <div aria-hidden="true">
-                <SignalCardSkeleton />
+            {feedLoadingState.showPaginationSkeleton && (
+              <div aria-hidden="true" className="mt-4">
+                <SignalCardSkeleton density={density} />
               </div>
             )}
           </div>
@@ -854,6 +1016,7 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
             />
             <aside
               aria-label="Selected signal details"
+              data-tour="feed-details"
               className="hidden min-h-[70vh] rounded-2xl border border-white/10 bg-slate-950/70 p-4 lg:block"
             >
               {selectedSignal ? (
@@ -889,6 +1052,63 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
                     />
                     .
                   </p>
+                  <section
+                    aria-label="Related active signals"
+                    className="space-y-2 border-t border-white/10 pt-4"
+                  >
+                    <h4 className="text-xs uppercase tracking-[0.3em] text-sky-400/80">
+                      Related active signals
+                    </h4>
+                    {isLoading ? (
+                      <p role="status" className="text-xs text-foreground-muted">
+                        Loading related signals...
+                      </p>
+                    ) : isError ? (
+                      <p role="alert" className="text-xs text-red-400">
+                        Could not load related signals.
+                      </p>
+                    ) : relatedSignals.length === 0 ? (
+                      <p className="text-xs text-foreground-muted">
+                        No other active signals for {selectedSignal.ticker}.
+                      </p>
+                    ) : (
+                      <ul className="space-y-2">
+                        {relatedSignals.map((related) => (
+                          <li key={related.id}>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSignalId(related.id)}
+                              aria-label={`View ${related.ticker} ${related.action} from ${related.provider ?? "unknown provider"}`}
+                              className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs hover:border-sky-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                            >
+                              <span className="font-semibold text-white">
+                                {related.ticker} • {related.action}
+                              </span>
+                              <span className="text-foreground-muted">
+                                Provider: {related.provider ?? "Unknown"}
+                              </span>
+                              <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-sky-300">
+                                Status: {related.status}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                  <section
+                    aria-label="Price movement alerts"
+                    className="space-y-2 border-t border-white/10 pt-4"
+                  >
+                    <h4 className="text-xs uppercase tracking-[0.3em] text-sky-400/80">
+                      Price movement alerts
+                    </h4>
+                    <PriceAlertForm
+                      key={selectedSignal.id}
+                      symbol={selectedSignal.ticker}
+                      initialThreshold={selectedSignal.quote?.price ?? null}
+                    />
+                  </section>
                 </div>
               ) : (
                 <div className="flex h-full items-center justify-center text-sm text-foreground-muted">
