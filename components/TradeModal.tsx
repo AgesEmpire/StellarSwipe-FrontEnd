@@ -9,6 +9,12 @@ import { usePositionLimitStore } from "@/store/usePositionLimitStore";
 import { FeeDisclosurePanel } from "@/components/FeeDisclosurePanel";
 import { SlippageWarning } from "@/components/SlippageWarning";
 import { usePriceFormat } from "@/hooks/usePriceFormat";
+import {
+  clearTradeDraft,
+  isQuoteExpired,
+  saveTradeDraft,
+  type TradeDraft,
+} from "@/lib/tradeDraft";
 
 type OrderType = "LIMIT" | "MARKET";
 
@@ -25,6 +31,10 @@ interface TradeModalProps {
   walletBalance?: number;
   marketPrice?: number;
   portfolioBalance?: number;
+  /** Draft restored from an interrupted session, if any. */
+  initialDraft?: TradeDraft | null;
+  /** Fetch a fresh market quote before submitting an expired quote. */
+  onQuoteRefresh?: () => Promise<number | null | undefined> | number | null | undefined;
 }
 
 const mockBuildTx = (order: object) =>
@@ -50,6 +60,8 @@ export function TradeModal({
   walletBalance = 250,
   marketPrice = 0.4821,
   portfolioBalance = 0,
+  initialDraft = null,
+  onQuoteRefresh,
 }: TradeModalProps) {
   const [type, setType] = useState<OrderType>("LIMIT");
   const [limitPrice, setLimitPrice] = useState("");
@@ -60,6 +72,13 @@ export function TradeModal({
   const [touched, setTouched] = useState({ limitPrice: false, amount: false });
   // Slippage warning: shown when estimated slippage exceeds threshold
   const [slippageAcknowledged, setSlippageAcknowledged] = useState(false);
+  // Market quote tracked with its timestamp so stale quotes can be refreshed
+  const [quotePrice, setQuotePrice] = useState(marketPrice);
+  const [quoteUpdatedAt, setQuoteUpdatedAt] = useState(() => Date.now());
+  const [refreshingQuote, setRefreshingQuote] = useState(false);
+  const [quoteError, setQuoteError] = useState("");
+  const hadDraftInputRef = useRef(false);
+  const quoteExpired = isQuoteExpired(quoteUpdatedAt);
   const { isDemoMode } = useDemoModeStore();
   const { enabled: positionLimitEnabled, percentage: positionLimitPercentage } =
     usePositionLimitStore();
@@ -83,7 +102,7 @@ export function TradeModal({
     initialFocus: 'button[data-order-type="LIMIT"]',
   });
 
-  const price = type === "MARKET" ? marketPrice : parseFloat(limitPrice) || 0;
+  const price = type === "MARKET" ? quotePrice : parseFloat(limitPrice) || 0;
   const total = price * (parseFloat(amount) || 0);
   const insufficient = total > walletBalance;
   const exceedsPositionLimit =
@@ -95,8 +114,8 @@ export function TradeModal({
   const estimatedSlippage =
     type === "MARKET"
       ? 0.12 // proxy for AMM price impact shown in footer
-      : price > 0
-      ? Math.abs((price - marketPrice) / marketPrice) * 100
+      : price > 0 && quotePrice > 0
+      ? Math.abs((price - quotePrice) / quotePrice) * 100
       : 0;
   const SLIPPAGE_THRESHOLD = 1; // percent
   const showSlippageWarning =
@@ -108,16 +127,64 @@ export function TradeModal({
     insufficient ||
     exceedsPositionLimit ||
     submitting ||
+    refreshingQuote ||
     hasErrors ||
     showSlippageWarning;
 
-  // Reset form state when modal opens
+  // Reset transient state and apply a restored draft when the modal opens
   useEffect(() => {
-    if (open) {
-      setTouched({ limitPrice: false, amount: false });
-      setSlippageAcknowledged(false);
+    if (!open) {
+      hadDraftInputRef.current = false;
+      return;
     }
-  }, [open]);
+
+    setTouched({ limitPrice: false, amount: false });
+    setSlippageAcknowledged(false);
+    setQuoteError("");
+
+    if (initialDraft) {
+      setType(initialDraft.orderType);
+      setLimitPrice(initialDraft.limitPrice);
+      setAmount(initialDraft.amount);
+      setStopLoss(initialDraft.stopLoss);
+      setPositionLimit(initialDraft.positionLimit);
+      setQuotePrice(initialDraft.marketPrice > 0 ? initialDraft.marketPrice : marketPrice);
+      setQuoteUpdatedAt(initialDraft.quoteUpdatedAt);
+      hadDraftInputRef.current = true;
+    } else {
+      setQuotePrice(marketPrice);
+      setQuoteUpdatedAt(Date.now());
+    }
+    // marketPrice is only read as a fallback when applying a restored draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialDraft]);
+
+  // Persist unfinished trade inputs so they can be recovered after interruption
+  useEffect(() => {
+    if (!open) return;
+
+    const hasInput = amount.trim().length > 0 || limitPrice.trim().length > 0;
+    if (!hasInput) {
+      if (hadDraftInputRef.current) {
+        clearTradeDraft();
+        hadDraftInputRef.current = false;
+      }
+      return;
+    }
+
+    hadDraftInputRef.current = true;
+    saveTradeDraft({
+      version: 1,
+      orderType: type,
+      amount,
+      limitPrice,
+      stopLoss,
+      positionLimit,
+      marketPrice: quotePrice,
+      quoteUpdatedAt,
+      savedAt: Date.now(),
+    });
+  }, [open, type, limitPrice, amount, stopLoss, positionLimit, quotePrice, quoteUpdatedAt]);
 
   // Keyboard shortcuts: Escape → close, Enter (outside interactive elements) → confirm
   useEffect(() => {
@@ -157,11 +224,62 @@ export function TradeModal({
 
   const handleConfirm = useCallback(async () => {
     if (disabled) return;
+
+    let effectiveMarketPrice = quotePrice;
+    let effectivePrice =
+      type === "MARKET" ? quotePrice : parseFloat(limitPrice) || 0;
+
+    // Refresh an expired quote before building and submitting the transaction
+    if (isQuoteExpired(quoteUpdatedAt, Date.now())) {
+      setRefreshingQuote(true);
+      setQuoteError("");
+      try {
+        const refreshed = onQuoteRefresh ? await onQuoteRefresh() : marketPrice;
+        const nextPrice =
+          typeof refreshed === "number" && Number.isFinite(refreshed) && refreshed > 0
+            ? refreshed
+            : marketPrice;
+        if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
+          throw new Error("No fresh quote available");
+        }
+
+        effectiveMarketPrice = nextPrice;
+        effectivePrice =
+          type === "MARKET" ? effectiveMarketPrice : parseFloat(limitPrice) || 0;
+        setQuotePrice(effectiveMarketPrice);
+        setQuoteUpdatedAt(Date.now());
+        if (liveRegionRef.current) {
+          liveRegionRef.current.textContent = `Quote refreshed to ${effectiveMarketPrice}`;
+        }
+      } catch {
+        setQuoteError("Could not refresh the quote. Please try again.");
+        setRefreshingQuote(false);
+        return;
+      }
+      setRefreshingQuote(false);
+    }
+
     setSubmitting(true);
-    await mockBuildTx({ type, price, amount, stopLoss, positionLimit });
+    await mockBuildTx({ type, price: effectivePrice, amount, stopLoss, positionLimit });
     setSubmitting(false);
-    onConfirm ? onConfirm({ amount, price, orderType: type }) : onClose();
-  }, [type, price, amount, stopLoss, positionLimit, onClose, onConfirm, disabled]);
+    clearTradeDraft();
+    onConfirm
+      ? onConfirm({ amount, price: effectivePrice, orderType: type })
+      : onClose();
+  }, [
+    type,
+    quotePrice,
+    quoteUpdatedAt,
+    limitPrice,
+    amount,
+    stopLoss,
+    positionLimit,
+    onClose,
+    onConfirm,
+    disabled,
+    onQuoteRefresh,
+    marketPrice,
+  ]);
 
   // Announce order-type changes to screen readers via live region
   const handleOrderTypeChange = (newType: OrderType) => {
@@ -177,7 +295,7 @@ export function TradeModal({
   const tradeFeePercent = type === "MARKET" ? 0.0035 : 0.002;
   const tradeFee = total * tradeFeePercent;
   const parsedNetworkFeeXLM = parseFloat(networkFee.split(" ")[0]) || 0;
-  const networkFeeUSDC = parsedNetworkFeeXLM * (marketPrice || price || 0);
+  const networkFeeUSDC = parsedNetworkFeeXLM * (quotePrice || price || 0);
   const netAmount = Math.max(0, total - tradeFee - networkFeeUSDC);
 
   return (
@@ -317,9 +435,9 @@ export function TradeModal({
                   </span>
                   <div
                     className="w-full rounded-lg bg-accent-market/40 border border-accent-market/30 px-3 py-2 text-accent-market text-sm font-mono"
-                    aria-label={`Current market price: ${fmt(marketPrice)} USDC`}
+                    aria-label={`Current market price: ${fmt(quotePrice)} USDC`}
                   >
-                    {fmt(marketPrice)} USDC
+                    {fmt(quotePrice)} USDC
                   </div>
                 </div>
               )}
@@ -518,6 +636,24 @@ export function TradeModal({
               </div>
             </div>
 
+            {/* Expired quote notice — refreshed automatically before submit */}
+            {quoteExpired && !quoteError && (
+              <p
+                role="status"
+                className="mt-4 rounded-md border border-accent-warning/40 bg-accent-warning/10 px-3 py-2 text-xs text-foreground"
+              >
+                This quote has expired. It will refresh before you submit.
+              </p>
+            )}
+            {quoteError && (
+              <p
+                role="alert"
+                className="mt-4 rounded-md border border-accent-danger/40 bg-accent-danger/10 px-3 py-2 text-xs text-accent-danger"
+              >
+                {quoteError}
+              </p>
+            )}
+
             {/* Slippage warning — non-blocking, shown inline before confirm */}
             <SlippageWarning
               slippage={estimatedSlippage}
@@ -532,7 +668,7 @@ export function TradeModal({
               disabled={disabled}
               aria-disabled={disabled}
               aria-describedby="confirm-button-help"
-              aria-busy={submitting}
+              aria-busy={submitting || refreshingQuote}
               className={`mt-4 w-full rounded-xl py-3 text-sm font-semibold transition-all
                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface
                 ${
@@ -545,6 +681,8 @@ export function TradeModal({
             >
               {submitting
                 ? "Submitting…"
+                : refreshingQuote
+                ? "Refreshing quote…"
                 : `Confirm ${type === "LIMIT" ? "Limit" : "Market"} Order`}
             </button>
             <span id="confirm-button-help" className="sr-only">

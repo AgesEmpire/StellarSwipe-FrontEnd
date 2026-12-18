@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { useWallet } from "@/hooks/useWallet";
 import { useSignals } from "@/hooks/useSignals";
@@ -13,6 +13,12 @@ import { SignalFeedFilters } from "@/components/SignalFeedFilters";
 import { SignalFeedErrorBoundary } from "@/components/signal/SignalFeedErrorBoundary";
 import { Loader2 } from "lucide-react";
 import { TradeModal } from "@/components/TradeModal";
+import { TradeDraftRecoveryPrompt } from "@/components/TradeDraftRecoveryPrompt";
+import {
+  clearTradeDraft,
+  loadTradeDraft,
+  type TradeDraft,
+} from "@/lib/tradeDraft";
 import { WalletSelectionModal } from "@/components/WalletSelectionModal";
 import { SignalCard } from "@/components/SignalCard";
 import { WalletDropdown } from "@/components/WalletDropdown";
@@ -38,6 +44,30 @@ export default function AppPage() {
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [marketPrice, setMarketPrice] = useState(0.4821);
   const [loading, setLoading] = useState(false);
+  const [draftPrompt, setDraftPrompt] = useState<TradeDraft | null>(null);
+  const [recoveredDraft, setRecoveredDraft] = useState<TradeDraft | null>(null);
+
+  // Offer to recover an unfinished trade draft when returning to the app
+  useEffect(() => {
+    setDraftPrompt(loadTradeDraft());
+  }, []);
+
+  const handleRestoreDraft = () => {
+    if (!draftPrompt) return;
+    setRecoveredDraft(draftPrompt);
+    setDraftPrompt(null);
+    setModalOpen(true);
+  };
+
+  const handleDiscardDraft = () => {
+    clearTradeDraft();
+    setDraftPrompt(null);
+  };
+
+  const handleCloseTradeModal = () => {
+    setModalOpen(false);
+    setRecoveredDraft(null);
+  };
 
   const handleTrade = (pair: string, price: number) => {
     setMarketPrice(price);
@@ -124,6 +154,13 @@ export default function AppPage() {
 
   return (
     <PageTransition>
+      {draftPrompt && (
+        <TradeDraftRecoveryPrompt
+          draft={draftPrompt}
+          onRestore={handleRestoreDraft}
+          onDiscard={handleDiscardDraft}
+        />
+      )}
       <main className="min-h-screen bg-background px-4 py-6 sm:px-6 sm:py-8 lg:px-8 text-foreground">
         <header className="mx-auto mb-6 flex w-full max-w-7xl items-center justify-between sm:mb-8">
           <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">StellarSwipe</h1>
@@ -203,7 +240,10 @@ export default function AppPage() {
                     Preview skeleton
                   </button>
                   <button
-                    onClick={() => setModalOpen(true)}
+                    onClick={() => {
+                      setRecoveredDraft(null);
+                      setModalOpen(true);
+                    }}
                     className="text-xs text-foreground-subtle hover:text-foreground-muted underline transition-colors"
                   >
                     Open trade modal
@@ -216,7 +256,9 @@ export default function AppPage() {
 
         <TradeModal
           open={modalOpen}
-          onClose={() => setModalOpen(false)}
+          onClose={handleCloseTradeModal}
+          initialDraft={recoveredDraft}
+          onQuoteRefresh={async () => marketPrice}
           marketPrice={marketPrice}
           walletBalance={250}
           portfolioBalance={assets.reduce((sum, asset) => sum + asset.value, 0)}

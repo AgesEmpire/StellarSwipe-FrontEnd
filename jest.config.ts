@@ -3,6 +3,12 @@ import type { Config } from "jest";
 const sharedConfig = {
   preset: "ts-jest",
   testEnvironment: "node" as const,
+  transform: {
+    "^.+\\.tsx?$": [
+      "ts-jest",
+      { tsconfig: "<rootDir>/tsconfig.jest.json" },
+    ],
+  },
   moduleNameMapper: {
     "^@/(.*)$": "<rootDir>/$1",
   },
