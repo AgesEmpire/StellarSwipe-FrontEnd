@@ -235,6 +235,16 @@ function AnalyticsPageInner() {
     return { start, end };
   });
 
+  useEffect(() => {
+    const range = parseAnalyticsRange(searchParams.toString());
+    if (range) setCustomRange(range);
+  }, [searchParams]);
+
+  const updateCustomRange = (range: DateRange) => {
+    setCustomRange(range);
+    router.replace(`${pathname}${serializeAnalyticsRange(range)}`, { scroll: false });
+  };
+
   // Get period comparison data from portfolio
   const {
     pnl,
@@ -393,6 +403,14 @@ function AnalyticsPageInner() {
           </ul>
         )}
       </section>
+
+      {/* Custom analytics date range */}
+      <div className="mb-6">
+        <h2 className="mb-2 text-sm font-semibold text-foreground-muted">
+          Custom range
+        </h2>
+        <DateRangePicker value={customRange} onChange={updateCustomRange} />
+      </div>
 
       {/* Period-over-period comparison statistics below the chart */}
       <PeriodComparisonWidget

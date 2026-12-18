@@ -123,7 +123,6 @@ function EditableCell({
     />
   );
 }
-}
 
 export function CSVImportModal() {
   const [open, setOpen] = useState(false);
