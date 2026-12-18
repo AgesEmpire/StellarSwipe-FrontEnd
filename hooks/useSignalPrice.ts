@@ -10,6 +10,10 @@ export interface SignalPrice {
   updatedAt: Date;
 }
 
+export type FetchSignalPrice = (
+  current: SignalPrice
+) => SignalPrice | Promise<SignalPrice>;
+
 type FlashColor = "up" | "down" | null;
 
 // Mock price fetch — replace with real WebSocket / Horizon API call
@@ -20,7 +24,12 @@ function mockFetchPrice(current: SignalPrice): SignalPrice {
   const newRoi = parseFloat((current.roi + roiDelta).toFixed(2));
   const confDelta = Math.floor((Math.random() - 0.5) * 3);
   const newConf = Math.min(100, Math.max(0, current.confidence + confDelta));
-  return { executionPrice: newPrice, roi: newRoi, confidence: newConf, updatedAt: new Date() };
+  return {
+    executionPrice: newPrice,
+    roi: newRoi,
+    confidence: newConf,
+    updatedAt: new Date(),
+  };
 }
 
 export interface UseSignalPriceOptions {
@@ -51,6 +60,7 @@ export function useSignalPrice(
   });
   const [flash, setFlash] = useState<FlashColor>(null);
   const [relativeTime, setRelativeTime] = useState("just now");
+  const [stale, setStale] = useState(false);
   const prevRef = useRef(price);
   const pollerRef = useRef<PollerRepo | null>(null);
 
@@ -109,5 +119,5 @@ export function useSignalPrice(
     return () => clearInterval(id);
   }, [price.updatedAt]);
 
-  return { price, flash, relativeTime };
+  return { price, flash, relativeTime, stale };
 }

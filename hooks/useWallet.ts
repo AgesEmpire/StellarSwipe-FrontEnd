@@ -1,134 +1,165 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import {
-  isConnected,
-  getAddress,
-  requestAccess,
-  signTransaction,
-} from "@stellar/freighter-api";
-import { useWalletStore } from "@/store/useWalletStore";
-import { NETWORK_PASSPHRASE } from "@/lib/stellar";
-import { walletToast } from "@/lib/walletToast";
-import { traceWorker } from "@/src/tracing/worker-tracing.service";
-import analyticsService from "@/services/analytics";
-import type { WalletConnectErrorReason } from "@/components/WalletConnectErrorModal";
+import { useCallback, useEffect, useState } from 'react';
 
-function isUserRejection(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  const msg = err.message.toLowerCase();
-  return (
-    msg.includes("rejected") ||
-    msg.includes("denied") ||
-    msg.includes("cancelled") ||
-    msg.includes("canceled") ||
-    msg.includes("declined") ||
-    msg.includes("user rejected")
-  );
+export type WalletType = 'freighter' | 'albedo';
+
+export interface WalletState {
+  connected: boolean;
+  publicKey: string | null;
+  walletType: WalletType | null;
+  error: string | null;
+  connecting: boolean;
+}
+
+const STORAGE_KEY = 'stellarswipe.wallet';
+
+interface PersistedWallet {
+  publicKey: string;
+  walletType: WalletType;
+}
+
+function truncateKey(publicKey: string): string {
+  if (publicKey.length <= 10) return publicKey;
+  return `${publicKey.slice(0, 4)}...${publicKey.slice(-4)}`;
+}
+
+function readPersisted(): PersistedWallet | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedWallet;
+    if (!parsed?.publicKey || !parsed?.walletType) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writePersisted(value: PersistedWallet | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (value) {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+    } else {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage failures (private mode, quota, etc.)
+  }
+}
+
+async function connectFreighter(): Promise<string> {
+  const freighter = (window as unknown as { freighter?: { requestAccess?: () => Promise<{ error?: string }>; getPublicKey?: () => Promise<string> } }).freighter;
+  if (!freighter) {
+    throw new Error('Freighter wallet is not installed. Please install the Freighter extension.');
+  }
+  if (typeof freighter.requestAccess === 'function') {
+    const access = await freighter.requestAccess();
+    if (access?.error) {
+      throw new Error('Connection request was rejected.');
+    }
+  }
+  if (typeof freighter.getPublicKey !== 'function') {
+    throw new Error('Freighter wallet is not available.');
+  }
+  const publicKey = await freighter.getPublicKey();
+  if (!publicKey) {
+    throw new Error('Connection request was rejected.');
+  }
+  return publicKey;
+}
+
+async function connectAlbedo(): Promise<string> {
+  const albedo = (window as unknown as { albedo?: { publicKey?: (opts?: { token?: string }) => Promise<{ pubkey?: string }> } }).albedo;
+  if (!albedo || typeof albedo.publicKey !== 'function') {
+    throw new Error('Albedo wallet is not available. Please try again.');
+  }
+  try {
+    const result = await albedo.publicKey({ token: 'stellarswipe' });
+    if (!result?.pubkey) {
+      throw new Error('Connection request was rejected.');
+    }
+    return result.pubkey;
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Connection request was rejected.') {
+      throw err;
+    }
+    throw new Error('Connection request was rejected.');
+  }
 }
 
 export function useWallet() {
-  const {
-    publicKey,
-    isConnected: connected,
-    setPublicKey,
-    setConnected,
-    disconnect,
-  } = useWalletStore();
-  const [isConnecting, setIsConnecting] = useState(false);
-  const [isSigning, setIsSigning] = useState(false);
-  const [connectError, setConnectError] = useState<WalletConnectErrorReason>(null);
+  const [state, setState] = useState<WalletState>({
+    connected: false,
+    publicKey: null,
+    walletType: null,
+    error: null,
+    connecting: false,
+  });
 
-  function clearConnectError() {
-    setConnectError(null);
-  }
-
-  async function connect() {
-    try {
-      setIsConnecting(true);
-      setConnectError(null);
-      const connectedResponse = await isConnected();
-      if (!connectedResponse?.isConnected) {
-        walletToast.notFound();
-        setConnectError("not_found");
-        analyticsService.track('wallet_connect_failed', {
-          wallet_type: 'freighter',
-          reason: 'not_found',
-        });
-        return;
-      }
-      await requestAccess();
-      const result = await getAddress();
-      const key = typeof result === "string" ? result : result.address;
-      setPublicKey(key);
-      setConnected(true);
-      walletToast.connected(key);
-      analyticsService.track('wallet_connected', {
-        wallet_type: 'freighter',
+  useEffect(() => {
+    const persisted = readPersisted();
+    if (persisted) {
+      setState({
+        connected: true,
+        publicKey: persisted.publicKey,
+        walletType: persisted.walletType,
+        error: null,
+        connecting: false,
       });
-      window.dispatchEvent(
-        new CustomEvent("wallet-connected", { detail: { publicKey: key } })
-      );
-    } catch (err) {
-      if (isUserRejection(err)) {
-        walletToast.denied();
-        analyticsService.track('wallet_connect_failed', {
-          wallet_type: 'freighter',
-          reason: 'user_rejected',
-        });
-      } else {
-        walletToast.connectError();
-        setConnectError("error");
-        console.error(err);
-        analyticsService.track('wallet_connect_failed', {
-          wallet_type: 'freighter',
-          reason: 'error',
-        });
-      }
-    } finally {
-      setIsConnecting(false);
     }
-  }
+  }, []);
 
-  async function sign(transactionXdr: string, networkPassphrase?: string): Promise<string> {
-    if (!connected || !publicKey) {
-      throw new Error("Wallet not connected");
-    }
-    setIsSigning(true);
+  const connect = useCallback(async (walletType: WalletType) => {
+    setState((prev) => ({ ...prev, connecting: true, error: null }));
     try {
-      const result = await signTransaction(transactionXdr, {
-        networkPassphrase: networkPassphrase ?? NETWORK_PASSPHRASE,
-        address: publicKey,
+      const publicKey = walletType === 'freighter' ? await connectFreighter() : await connectAlbedo();
+      writePersisted({ publicKey, walletType });
+      setState({
+        connected: true,
+        publicKey,
+        walletType,
+        error: null,
+        connecting: false,
       });
-      return typeof result === "string" ? result : result.signedTxXdr;
+      return publicKey;
     } catch (err) {
-      if (isUserRejection(err)) {
-        walletToast.signingDenied();
-        throw err;
-      }
-      walletToast.signError();
-      console.error(err);
-      throw err;
-    } finally {
-      setIsSigning(false);
+      const message = err instanceof Error ? err.message : 'Failed to connect wallet.';
+      setState({
+        connected: false,
+        publicKey: null,
+        walletType: null,
+        error: message,
+        connecting: false,
+      });
+      return null;
     }
-  }
+  }, []);
 
-  function disconnectWallet() {
-    disconnect();
-    walletToast.disconnected();
-    window.dispatchEvent(new CustomEvent("wallet-disconnected"));
-  }
+  const disconnect = useCallback(() => {
+    writePersisted(null);
+    setState({
+      connected: false,
+      publicKey: null,
+      walletType: null,
+      error: null,
+      connecting: false,
+    });
+  }, []);
+
+  const clearError = useCallback(() => {
+    setState((prev) => ({ ...prev, error: null }));
+  }, []);
 
   return {
-    publicKey,
-    connected,
+    ...state,
+    truncatedPublicKey: state.publicKey ? truncateKey(state.publicKey) : null,
     connect,
-    disconnect: disconnectWallet,
-    sign,
-    isConnecting,
-    isSigning,
-    connectError,
-    clearConnectError,
+    disconnect,
+    clearError,
   };
 }
+
+export default useWallet;
