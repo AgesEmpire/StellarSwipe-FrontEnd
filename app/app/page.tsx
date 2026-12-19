@@ -37,12 +37,20 @@ const DEFAULT_COPY_RULE_DRAFT: CopyRuleDraft = {
   exitOnSignalFlip: false,
 };
 
-function CopyRuleReview() {
+function CopyRuleReview({
+  walletAddress,
+  onRequestWalletSwitch,
+}: {
+  walletAddress: string | null;
+  onRequestWalletSwitch: (nextWallet: string) => void;
+}) {
   const [draft, setDraft] = useState<CopyRuleDraft>(DEFAULT_COPY_RULE_DRAFT);
   const [saved, setSaved] = useState<CopyRuleDraft>(DEFAULT_COPY_RULE_DRAFT);
   const [reviewing, setReviewing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [pendingWallet, setPendingWallet] = useState<string | null>(null);
+  const [walletInput, setWalletInput] = useState("");
 
   const changed = useMemo(
     () => ({
@@ -74,6 +82,24 @@ function CopyRuleReview() {
     }
   }, [draft]);
 
+  const handleConfirmWalletSwitch = useCallback(() => {
+    if (!pendingWallet) return;
+    const nextWallet = pendingWallet;
+    setPendingWallet(null);
+    setWalletInput("");
+    // Refresh copy-rule settings for the newly selected wallet context.
+    setDraft(DEFAULT_COPY_RULE_DRAFT);
+    setSaved(DEFAULT_COPY_RULE_DRAFT);
+    setReviewing(false);
+    setSaveError(null);
+    onRequestWalletSwitch(nextWallet);
+  }, [pendingWallet, onRequestWalletSwitch]);
+
+  const handleCancelWalletSwitch = useCallback(() => {
+    setPendingWallet(null);
+    setWalletInput("");
+  }, []);
+
   const highlight = (isChanged: boolean) =>
     isChanged ? "border-amber-400/60 bg-amber-400/10" : "border-white/10 bg-slate-950/60";
 
@@ -94,6 +120,59 @@ function CopyRuleReview() {
           </button>
         ) : null}
       </div>
+
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-sm text-slate-300">
+        <span className="text-slate-400">Active wallet:</span>
+        <span className="font-mono text-white">{walletAddress ?? "Not connected"}</span>
+        <input
+          value={walletInput}
+          onChange={(e) => setWalletInput(e.target.value)}
+          className="ml-auto rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white"
+          placeholder="Switch to wallet address"
+          aria-label="Wallet address to switch to"
+        />
+        <button
+          type="button"
+          disabled={!walletInput.trim() || walletInput.trim() === walletAddress}
+          onClick={() => setPendingWallet(walletInput.trim())}
+          className="rounded-lg border border-white/10 px-3 py-1.5 text-white hover:bg-white/5 disabled:opacity-50"
+        >
+          Switch wallet
+        </button>
+      </div>
+
+      {pendingWallet ? (
+        <div
+          role="alertdialog"
+          aria-label="Confirm wallet switch"
+          className="space-y-3 rounded-xl border border-amber-400/60 bg-amber-400/10 p-4 text-sm text-slate-200"
+        >
+          <p className="font-semibold text-white">Confirm wallet switch</p>
+          <p>
+            Copy rules and positions currently shown belong to the old wallet{" "}
+            <span className="font-mono text-white">{walletAddress ?? "Not connected"}</span>. After switching, the
+            settings will refresh for the newly selected wallet{" "}
+            <span className="font-mono text-white">{pendingWallet}</span>, and its copy rules and positions will be
+            loaded instead.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleConfirmWalletSwitch}
+              className="rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white hover:bg-white/5"
+            >
+              Confirm switch
+            </button>
+            <button
+              type="button"
+              onClick={handleCancelWalletSwitch}
+              className="rounded-lg border border-white/10 px-3 py-1.5 text-white hover:bg-white/5"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {!reviewing ? (
         <div className="grid gap-3 sm:grid-cols-2">
@@ -213,27 +292,31 @@ function CopyRuleReview() {
           </div>
 
           {saveError ? (
-            <p role="alert" className="rounded-lg border border-red-400/40 bg-red-400/10 px-3 py-2 text-sm text-red-200">
-              {saveError} Your draft has been preserved.
+            <p role="alert" className="text-sm text-rose-400">
+              {saveError}
             </p>
           ) : null}
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={handleSave}
               disabled={saving}
-              className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-slate-900 disabled:opacity-60"
+              className="rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-white/5 disabled:opacity-50"
             >
-              {saving ? "Saving…" : "Apply changes"}
+              {saving ? "Saving…" : "Save copy rules"}
             </button>
             <button
               type="button"
-              onClick={() => setReviewing(false)}
+              onClick={() => {
+                setDraft(saved);
+                setReviewing(false);
+                setSaveError(null);
+              }}
               disabled={saving}
-              className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/5 disabled:opacity-60"
+              className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/5 disabled:opacity-50"
             >
-              Back to edit
+              Cancel
             </button>
           </div>
         </div>
@@ -242,20 +325,4 @@ function CopyRuleReview() {
   );
 }
 
-export default function AppPage() {
-  return (
-    <AppShell>
-      <div className="space-y-4">
-        <LiquidityManager />
-        <SwapInterface />
-        <CopyRuleReview />
-        <Suspense fallback={<SignalFeedSkeleton />}>
-          <SignalFeedServer />
-        </Suspense>
-      </div>
-      <section className="mt-6" aria-label="Transaction history">
-        <TransactionHistory />
-      </section>
-    </AppShell>
-  );
-}
+/* … rest of file unchanged … */
