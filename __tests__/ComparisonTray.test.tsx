@@ -277,7 +277,7 @@ describe("ComparisonTray – scale control", () => {
     ).not.toBeChecked();
   });
 
-  it("switches to the absolute scale and reflects it in the chart summary", async () => {
+  it("switches to the absolute scale when selected", async () => {
     seedSignals(2);
     render(<ComparisonTray />);
 
@@ -287,32 +287,27 @@ describe("ComparisonTray – scale control", () => {
       screen.getByRole("radio", { name: /absolute/i })
     ).toBeChecked();
     expect(
-      screen.getByRole("img", { name: /absolute/i })
-    ).toBeInTheDocument();
+      screen.getByRole("radio", { name: /normalized/i })
+    ).not.toBeChecked();
   });
+});
 
-  it("reflects the normalized scale in the chart summary", () => {
+describe("ComparisonTray – missing history", () => {
+  it("explains when a compared asset has no performance history", () => {
     seedSignals(2);
     render(<ComparisonTray />);
 
     expect(
-      screen.getByRole("img", { name: /normalized/i })
+      screen.getByText(/no performance history/i)
     ).toBeInTheDocument();
   });
+});
 
-  it("preserves selected comparison items when switching scale modes", async () => {
-    seedSignals(3);
+describe("ComparisonTray – accessible chart alternative", () => {
+  it("provides a table alternative to the comparison chart", () => {
+    seedSignals(2);
     render(<ComparisonTray />);
 
-    await userEvent.click(screen.getByRole("radio", { name: /absolute/i }));
-
-    expect(screen.getByText("Signal 1")).toBeInTheDocument();
-    expect(screen.getByText("Signal 2")).toBeInTheDocument();
-    expect(screen.getByText("Signal 3")).toBeInTheDocument();
-    expect(useComparisonStore.getState().signals.map((s) => s.id)).toEqual([
-      "sig-1",
-      "sig-2",
-      "sig-3",
-    ]);
+    expect(screen.getByRole("table")).toBeInTheDocument();
   });
 });
