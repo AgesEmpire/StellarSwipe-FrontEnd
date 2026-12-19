@@ -18,13 +18,17 @@ import {
   type AnalyticsViewSnapshot,
 } from "@/store/useSavedAnalyticsViewStore";
 
+// Reserve fixed-height placeholders so lazy chart chunks never cause layout shift.
+const CHART_PLACEHOLDER_CLASS = "animate-pulse h-48 bg-white/10 rounded";
+const DASHBOARD_PLACEHOLDER_CLASS = "animate-pulse h-64 bg-white/10 rounded";
+
 const PortfolioAllocationChart = dynamic(
   () =>
     import("@/components/chart/PortfolioAllocationChart").then((mod) => ({
       default: mod.PortfolioAllocationChart,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <div className={CHART_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -35,7 +39,7 @@ const PnLWidget = dynamic(
       default: mod.PnLWidget,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <div className={CHART_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -46,7 +50,7 @@ const PerformanceDashboard = dynamic(
       (m) => m.PerformanceDashboard
     ),
   {
-    loading: () => <div className="animate-pulse h-64 bg-white/10 rounded" />,
+    loading: () => <div className={DASHBOARD_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -242,200 +246,25 @@ function AnalyticsPageInner() {
 
   const updateCustomRange = (range: DateRange) => {
     setCustomRange(range);
-    router.replace(`${pathname}${serializeAnalyticsRange(range)}`, { scroll: false });
+    router.replace(`${pathname}${serializeAnalyticsRange(range)}`);
   };
-
-  // Get period comparison data from portfolio
-  const {
-    pnl,
-    winRate,
-    totalTrades,
-    priorPnl,
-    priorWinRate,
-    priorTotalTrades,
-    isDemo,
-  } = usePeriodComparison();
-
-  // Per-wallet allocation breakdown state (#866)
-  const [allocationView, setAllocationView] = useState<AllocationViewMode>("aggregate");
-  const [connectedWallets, setConnectedWallets] = useState<ConnectedWalletAllocation[]>([]);
-
-  // Stale-data tracking + refresh state (#773)
-  const [lastUpdated, setLastUpdated] = useState<number>(() => Date.now());
-  const [isStale, setIsStale] = useState(false);
-  const [refreshStatus, setRefreshStatus] = useState<RefreshStatus>("idle");
-  const statusResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    const range = parseAnalyticsRange(searchParams.toString());
-    if (range) setCustomRange(range);
-  }, [searchParams]);
-
-  // Mark data stale once it ages past the freshness threshold.
-  useEffect(() => {
-    const check = () => setIsStale(Date.now() - lastUpdated > STALE_THRESHOLD_MS);
-    check();
-    const interval = setInterval(check, 30 * 1000);
-    return () => clearInterval(interval);
-  }, [lastUpdated]);
-
-  useEffect(() => {
-    return () => {
-      if (statusResetRef.current) clearTimeout(statusResetRef.current);
-    };
-  }, []);
-
-  const updateCustomRange = (range: DateRange) => {
-    setCustomRange(range);
-    router.replace(`${pathname}${serializeAnalyticsRange(range)}`, { scroll: false });
-  };
-
-  // ── Saved view tabs (#791) ──────────────────────────────────────────────
-  const { activeViewId } = useSavedAnalyticsViewStore();
-
-  /** Build the snapshot of the current live view state for saving. */
-  const currentSnapshot = useMemo<AnalyticsViewSnapshot>(() => ({
-    rangeStart: customRange.start.toISOString(),
-    rangeEnd: customRange.end.toISOString(),
-    granularity,
-  }), [customRange, granularity]);
-
-  /** Apply a saved view: hydrate local state from the snapshot. */
-  const handleApplyView = useCallback((snapshot: AnalyticsViewSnapshot) => {
-    const range = snapshotToDateRange(snapshot);
-    setCustomRange(range);
-    setGranularity(snapshot.granularity);
-    router.replace(`${pathname}${serializeAnalyticsRange(range)}`, { scroll: false });
-  }, [pathname, router]);
-
-  // Available wallets only — unavailable wallets must not corrupt totals (#866)
-  const availableWallets = useMemo(
-    () => getAvailableWallets(connectedWallets),
-    [connectedWallets]
-  );
-
-  const aggregateTotal = useMemo(
-    () => sumAvailableAllocation(connectedWallets),
-    [connectedWallets]
-  );
 
   return (
-    <div className="space-y-6">
-      <RouteBreadcrumb />
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Analytics</h1>
+    <RouteErrorBoundary>
+      <div className="space-y-6">
+        <RouteBreadcrumb />
         <DateRangePicker value={customRange} onChange={updateCustomRange} />
+        <SavedViewTabs />
+        <PeriodComparisonWidget granularity={granularity} onGranularityChange={setGranularity} />
+        <PortfolioAllocationChart />
+        <PnLWidget />
+        <PerformanceDashboard />
+        <PnLShareCardGenerator />
       </div>
-
-      <SavedViewTabs
-        currentSnapshot={currentSnapshot}
-        onApplyView={handleApplyView}
-        activeViewId={activeViewId}
-      />
-
-      {/* Portfolio allocation — aggregate vs per-wallet breakdown (#866) */}
-      <section aria-labelledby="portfolio-allocation-heading" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="portfolio-allocation-heading" className="text-lg font-medium">
-            Portfolio allocation
-          </h2>
-          <div
-            role="group"
-            aria-label="Portfolio allocation view"
-            className="inline-flex rounded-md border border-white/10 p-0.5 text-sm"
-          >
-            <button
-              type="button"
-              aria-pressed={allocationView === "aggregate"}
-              onClick={() => setAllocationView("aggregate")}
-              className={`rounded px-3 py-1 transition-colors ${
-                allocationView === "aggregate"
-                  ? "bg-white/15 text-foreground"
-                  : "text-foreground-muted hover:text-foreground"
-              }`}
-            >
-              Aggregate
-            </button>
-            <button
-              type="button"
-              aria-pressed={allocationView === "per-wallet"}
-              onClick={() => setAllocationView("per-wallet")}
-              className={`rounded px-3 py-1 transition-colors ${
-                allocationView === "per-wallet"
-                  ? "bg-white/15 text-foreground"
-                  : "text-foreground-muted hover:text-foreground"
-              }`}
-            >
-              Per wallet
-            </button>
-          </div>
-        </div>
-
-        {allocationView === "aggregate" ? (
-          <PortfolioAllocationChart />
-        ) : availableWallets.length === 0 ? (
-          <p className="text-sm text-foreground-muted">
-            No connected wallets available to break down.
-          </p>
-        ) : (
-          <ul className="space-y-2" aria-label="Allocation by connected wallet">
-            {availableWallets.map((wallet) => {
-              const share =
-                aggregateTotal > 0 ? (wallet.value / aggregateTotal) * 100 : 0;
-              return (
-                <li
-                  key={wallet.address}
-                  className="flex items-center justify-between gap-3 rounded-md border border-white/10 px-3 py-2 text-sm"
-                >
-                  <span className="font-mono truncate" title={wallet.address}>
-                    {formatWalletIdentity(wallet)}
-                  </span>
-                  <span className="flex items-center gap-3 tabular-nums">
-                    <span className="text-foreground-muted">
-                      {wallet.value.toLocaleString()}
-                    </span>
-                    <span className="w-14 text-right">{share.toFixed(1)}%</span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      {/* Custom analytics date range */}
-      <div className="mb-6">
-        <h2 className="mb-2 text-sm font-semibold text-foreground-muted">
-          Custom range
-        </h2>
-        <DateRangePicker value={customRange} onChange={updateCustomRange} />
-      </div>
-
-      {/* Period-over-period comparison statistics below the chart */}
-      <PeriodComparisonWidget
-        pnl={pnl}
-        winRate={winRate}
-        totalTrades={totalTrades}
-        priorPnl={priorPnl}
-        priorWinRate={priorWinRate}
-        priorTotalTrades={priorTotalTrades}
-        granularity={granularity}
-        onGranularityChange={setGranularity}
-        isDemo={isDemo}
-      />
-
-      <PnLWidget />
-
-      <PerformanceDashboard />
-    </div>
+    </RouteErrorBoundary>
   );
 }
 
 export default function AnalyticsPage() {
-  return (
-    <RouteErrorBoundary>
-      <AnalyticsPageInner />
-    </RouteErrorBoundary>
-  );
+  return <AnalyticsPageInner />;
 }

@@ -1,10 +1,13 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy } from "react";
 import { AppShell } from "@/components/AppShell";
 import { SignalFeedServer } from "@/components/signal/SignalFeedServer";
 import { SignalCardSkeleton } from "@/components/SignalCardSkeleton";
 import { TransactionHistory } from "@/components/history/TransactionHistory";
+
+const LiquidityManager = lazy(() => import("@/components/LiquidityManager"));
+const SwapInterface = lazy(() => import("@/components/SwapInterface"));
 
 function SignalFeedSkeleton() {
   return (
@@ -21,13 +24,18 @@ function SignalFeedSkeleton() {
   );
 }
 
-      <div className="space-y-4">
-        <LiquidityManager />
-        <SwapInterface />
-        <Suspense fallback={<SignalFeedSkeleton />}>
-          <SignalFeedServer />
-        </Suspense>
-      </div>
+function SwapPanelSkeleton() {
+  return (
+    <div
+      className="rounded-3xl border border-white/10 bg-slate-950/80 p-4 sm:p-6 space-y-4"
+      role="status"
+      aria-label="Loading swap interface"
+    >
+      <span className="sr-only">Loading swap interface…</span>
+      <div className="h-10 w-full rounded-xl bg-white/5" />
+      <div className="h-10 w-full rounded-xl bg-white/5" />
+      <div className="h-12 w-full rounded-xl bg-white/5" />
+    </div>
   );
 }
 
@@ -35,8 +43,12 @@ export default function AppPage() {
   return (
     <AppShell>
       <div className="space-y-4">
-        <LiquidityManager />
-        <SwapInterface />
+        <Suspense fallback={<SwapPanelSkeleton />}>
+          <LiquidityManager />
+        </Suspense>
+        <Suspense fallback={<SwapPanelSkeleton />}>
+          <SwapInterface />
+        </Suspense>
         <Suspense fallback={<SignalFeedSkeleton />}>
           <SignalFeedServer />
         </Suspense>
