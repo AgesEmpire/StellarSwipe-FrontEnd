@@ -244,6 +244,8 @@ function toResponse(quote: Quote) {
     direction: quote.direction,
     inputMode: quote.inputMode,
     amount: quote.amount,
+    wallet: quote.wallet,
+    network: quote.network,
     price: quote.price,
     assetAmount: quote.assetAmount,
     fiatAmount: quote.fiatAmount,
