@@ -17,6 +17,7 @@ import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { SignalCard } from "@/components/SignalCard";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { PortfolioErrorBoundary } from "@/components/PortfolioErrorBoundary";
+import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 import { SignalFeedErrorBoundary } from "@/components/signal/SignalFeedErrorBoundary";
 import { useFocusReturn } from "@/hooks/useFocusReturn";
 import { PrivacyToggle } from "@/components/PrivacyToggle";
@@ -271,7 +272,9 @@ export function AppShell({ children }: AppShellProps) {
               </div>
 
               <div className="w-full">
-                <TransactionActivityFeed />
+                <RouteErrorBoundary featureName="Transaction history">
+                  <TransactionActivityFeed />
+                </RouteErrorBoundary>
               </div>
             </div>
             {/* Right Column: Dashboard widgets */}
@@ -281,15 +284,17 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         </div>
 
-        <TradeModal
-          open={modalOpen}
-          onClose={handleCloseTradeModal}
-          initialDraft={recoveredDraft}
-          onQuoteRefresh={async () => marketPrice}
-          marketPrice={marketPrice}
-          walletBalance={250}
-          portfolioBalance={portfolioBalance}
-        />
+        <RouteErrorBoundary featureName="Swap">
+          <TradeModal
+            open={modalOpen}
+            onClose={handleCloseTradeModal}
+            initialDraft={recoveredDraft}
+            onQuoteRefresh={async () => marketPrice}
+            marketPrice={marketPrice}
+            walletBalance={250}
+            portfolioBalance={portfolioBalance}
+          />
+        </RouteErrorBoundary>
       </main>
     </PageTransition>
   );
