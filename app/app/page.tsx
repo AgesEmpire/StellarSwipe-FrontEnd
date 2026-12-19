@@ -37,6 +37,29 @@ const DEFAULT_COPY_RULE_DRAFT: CopyRuleDraft = {
   exitOnSignalFlip: false,
 };
 
+type CopyRulePreview = {
+  matchedRules: string[];
+  estimatedAmount: number | null;
+  stale: boolean;
+  generatedAt: number;
+};
+
+const PREVIEW_STALE_AFTER_MS = 60_000;
+
+function buildCopyRulePreview(rule: CopyRuleDraft, now: number): CopyRulePreview {
+  const matchedRules: string[] = [];
+  if (rule.provider.trim()) matchedRules.push(`Provider: ${rule.provider.trim()}`);
+  if (rule.maxPositionSize.trim()) matchedRules.push(`Max position size: ${rule.maxPositionSize.trim()}`);
+  if (rule.maxDailyLoss.trim()) matchedRules.push(`Max daily loss: ${rule.maxDailyLoss.trim()}`);
+  if (rule.exitOnDrawdown) matchedRules.push("Exit on drawdown");
+  if (rule.exitOnSignalFlip) matchedRules.push("Exit on signal flip");
+
+  const parsedSize = Number.parseFloat(rule.maxPositionSize);
+  const estimatedAmount = Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : null;
+
+  return { matchedRules, estimatedAmount, stale: false, generatedAt: now };
+}
+
 function CopyRuleReview({
   walletAddress,
   onRequestWalletSwitch,
@@ -51,6 +74,8 @@ function CopyRuleReview({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [pendingWallet, setPendingWallet] = useState<string | null>(null);
   const [walletInput, setWalletInput] = useState("");
+  const [preview, setPreview] = useState<CopyRulePreview | null>(null);
+  const [previewStale, setPreviewStale] = useState(false);
 
   const changed = useMemo(
     () => ({
@@ -66,6 +91,18 @@ function CopyRuleReview({
   const update = useCallback(<K extends keyof CopyRuleDraft>(key: K, value: CopyRuleDraft[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
   }, []);
+
+  const handlePreview = useCallback(() => {
+    // Preview only: never signs or submits a transaction.
+    setPreview(buildCopyRulePreview(draft, Date.now()));
+    setPreviewStale(false);
+  }, [draft]);
+
+  useEffect(() => {
+    if (!preview) return;
+    const timer = window.setTimeout(() => setPreviewStale(true), PREVIEW_STALE_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [preview]);
 
   const handleSave = useCallback(async () => {
     setSaving(true);
@@ -92,6 +129,8 @@ function CopyRuleReview({
     setSaved(DEFAULT_COPY_RULE_DRAFT);
     setReviewing(false);
     setSaveError(null);
+    setPreview(null);
+    setPreviewStale(false);
     onRequestWalletSwitch(nextWallet);
   }, [pendingWallet, onRequestWalletSwitch]);
 
@@ -174,6 +213,49 @@ function CopyRuleReview({
         </div>
       ) : null}
 
+      <div className="space-y-3 rounded-xl border border-sky-400/40 bg-sky-400/10 p-4 text-sm text-slate-200">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-semibold text-white">Preview mode — will not submit</p>
+          <button
+            type="button"
+            onClick={handlePreview}
+            className="rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-white hover:bg-white/5"
+          >
+            Preview rules
+          </button>
+        </div>
+        <p className="text-slate-300">
+          This preview shows how your current rules would handle a signal. It does not sign or submit a transaction.
+        </p>
+        {preview ? (
+          <div className="space-y-2">
+            {previewStale ? (
+              <p role="status" className="rounded-lg border border-amber-400/60 bg-amber-400/10 px-3 py-2 text-amber-200">
+                This preview is stale. Refresh it to see how your current rules would handle a signal.
+              </p>
+            ) : null}
+            <div>
+              <p className="text-slate-400">Matched rules</p>
+              {preview.matchedRules.length > 0 ? (
+                <ul className="list-disc pl-5 text-white">
+                  {preview.matchedRules.map((rule) => (
+                    <li key={rule}>{rule}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-slate-300">No rules matched.</p>
+              )}
+            </div>
+            <p className="text-slate-300">
+              Estimated amount:{" "}
+              <span className="font-semibold text-white">
+                {preview.estimatedAmount !== null ? preview.estimatedAmount : "—"}
+              </span>
+            </p>
+          </div>
+        ) : null}
+      </div>
+
       {!reviewing ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm text-slate-300">
@@ -211,118 +293,6 @@ function CopyRuleReview({
                 checked={draft.exitOnDrawdown}
                 onChange={(e) => update("exitOnDrawdown", e.target.checked)}
               />
-              Exit on drawdown
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={draft.exitOnSignalFlip}
-                onChange={(e) => update("exitOnSignalFlip", e.target.checked)}
-              />
-              Exit on signal flip
-            </label>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <p className="text-sm text-slate-400">
-            Review your copy automation changes. Highlighted fields differ from the saved values and remain editable.
-          </p>
+              Exit on
 
-          <div className="space-y-3">
-            <div className={`rounded-xl border p-3 ${highlight(changed.provider)}`}>
-              <label className="flex flex-col gap-1 text-sm text-slate-300">
-                Provider
-                <input
-                  value={draft.provider}
-                  onChange={(e) => update("provider", e.target.value)}
-                  className="rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-white"
-                />
-              </label>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className={`rounded-xl border p-3 ${highlight(changed.maxPositionSize)}`}>
-                <label className="flex flex-col gap-1 text-sm text-slate-300">
-                  Max position size
-                  <input
-                    value={draft.maxPositionSize}
-                    onChange={(e) => update("maxPositionSize", e.target.value)}
-                    className="rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-white"
-                  />
-                </label>
-              </div>
-              <div className={`rounded-xl border p-3 ${highlight(changed.maxDailyLoss)}`}>
-                <label className="flex flex-col gap-1 text-sm text-slate-300">
-                  Max daily loss
-                  <input
-                    value={draft.maxDailyLoss}
-                    onChange={(e) => update("maxDailyLoss", e.target.value)}
-                    className="rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-white"
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div
-              className={`rounded-xl border p-3 ${highlight(
-                changed.exitOnDrawdown || changed.exitOnSignalFlip
-              )}`}
-            >
-              <div className="flex flex-col gap-2 text-sm text-slate-300">
-                <span>Exit settings</span>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={draft.exitOnDrawdown}
-                    onChange={(e) => update("exitOnDrawdown", e.target.checked)}
-                  />
-                  Exit on drawdown
-                </label>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={draft.exitOnSignalFlip}
-                    onChange={(e) => update("exitOnSignalFlip", e.target.checked)}
-                  />
-                  Exit on signal flip
-                </label>
-              </div>
-            </div>
-          </div>
-
-          {saveError ? (
-            <p role="alert" className="text-sm text-rose-400">
-              {saveError}
-            </p>
-          ) : null}
-
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="rounded-lg border border-white/10 bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-white/5 disabled:opacity-50"
-            >
-              {saving ? "Saving…" : "Save copy rules"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDraft(saved);
-                setReviewing(false);
-                setSaveError(null);
-              }}
-              disabled={saving}
-              className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/5 disabled:opacity-50"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-    </section>
-  );
-}
-
-/* … rest of file unchanged … */
+/* … truncated 4342 chars — edit only what you need near the top … */
