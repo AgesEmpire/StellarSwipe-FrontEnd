@@ -29,6 +29,13 @@ const STELLAR_EXPERT_URL: string =
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 
+/**
+ * Supported decimal precision for trade amounts. Stellar assets are divisible
+ * to 7 decimal places (stroops), so trade sizes are validated and normalized
+ * against this precision before submission.
+ */
+const AMOUNT_PRECISION = 7;
+
 /** A single row in the user's activity feed. */
 type ActivityEntry = {
   id: string;
@@ -109,6 +116,23 @@ function errorSchema() {
 }
 
 /**
+ * Normalizes a trade amount to the supported decimal precision and reports
+ * whether rounding occurred. Returns null when the value is not a finite
+ * positive number so callers can surface actionable feedback.
+ */
+function normalizeAmount(
+  value: unknown
+): { normalized: number; rounded: boolean; original: string } | null {
+  const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (!raw) return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  const factor = 10 ** AMOUNT_PRECISION;
+  const normalized = Math.round(parsed * factor) / factor;
+  return { normalized, rounded: normalized !== parsed, original: raw };
+}
+
+/**
  * POST /api/trades
  * Revalidates trade limits before the client may submit a transaction.
  * Nothing is submitted here; a 2xx response only means the order may proceed.
@@ -129,6 +153,20 @@ export async function POST(req: NextRequest) {
 
   const order = parsed.data;
 
+  // Validate and normalize the trade amount against the supported precision
+  // before any limit or balance checks run.
+  const amountField = (order as { amount?: unknown }).amount;
+  const normalizedAmount = normalizeAmount(amountField);
+  if (!normalizedAmount) {
+    return rejectResponse(
+      rejectTrade(
+        TRADE_ERROR_CODES.INVALID_REQUEST,
+        `Enter a positive trade amount with up to ${AMOUNT_PRECISION} decimal places.`
+      )
+    );
+  }
+  const normalizedOrder = { ...order, amount: normalizedAmount.normalized };
+
   // Guard: the active account must match the account the review was built for.
   const reviewedPublicKey = (order as { reviewedPublicKey?: unknown }).reviewedPublicKey;
   if (typeof reviewedPublicKey === "string" && reviewedPublicKey !== order.publicKey) {
@@ -145,7 +183,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const limitRejection = checkTradeLimits(order, APP_NETWORK);
+  const limitRejection = checkTradeLimits(normalizedOrder, APP_NETWORK);
   if (limitRejection) return rejectResponse(limitRejection);
 
   // Read the balance from the chain at execution time, never from the client.
@@ -163,11 +201,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const balanceRejection = checkAvailableBalance(order, availableBalance);
+  const balanceRejection = checkAvailableBalance(normalizedOrder, availableBalance);
   if (balanceRejection) return rejectResponse(balanceRejection);
 
   return NextResponse.json(
-    { ok: true, preview: buildBalancePreview(order, availableBalance) },
+    {
+      ok: true,
+      preview: buildBalancePreview(normalizedOrder, availableBalance),
+      precision: {
+        decimals: AMOUNT_PRECISION,
+        rounded: normalizedAmount.rounded,
+        originalAmount: normalizedAmount.original,
+        normalizedAmount: normalizedAmount.normalized,
+      },
+    },
     { status: 200 }
   );
 }
@@ -231,75 +278,6 @@ export async function GET(req: NextRequest) {
   );
 }
 
-/** Minimal shape of a Horizon transaction record we rely on. */
-type HorizonTransaction = {
-  id?: string;
-  hash?: string;
-  created_at?: string;
-  paging_token?: string;
-  successful?: boolean;
-  operation_count?: number;
-};
 
-/**
- * Maps a Horizon transaction into an activity feed row. Horizon's transaction
- * list does not expose operation details inline, so the action is inferred
- * from the transaction and the row links out to Stellar Expert for full detail.
- */
-function toActivityEntry(tx: HorizonTransaction): ActivityEntry | null {
-  const hash = tx.hash ?? tx.id;
-  if (!hash) return null;
 
-  const action: ActivityEntry["action"] = "Swap";
-
-  return {
-    id: hash,
-    action,
-    tokenPair: "XLM / —",
-    amountIn: "—",
-    amountOut: "—",
-    timestamp: tx.created_at ?? new Date(0).toISOString(),
-    stellarExpertUrl: `${STELLAR_EXPERT_URL}/tx/${hash}`,
-  };
-}
-
-/**
- * Estimates before-and-after balances for the review step.
- * Uses the quoted amount and displayed fees; missing inputs are labeled.
- */
-function buildBalancePreview(
-  order: { side: "buy" | "sell"; amount: number; price?: number; fee?: number },
-  availableBalance: number
-) {
-  const fee = typeof order.fee === "number" && Number.isFinite(order.fee) ? order.fee : null;
-  const price = typeof order.price === "number" && Number.isFinite(order.price) ? order.price : null;
-  const amount = Number.isFinite(order.amount) ? order.amount : null;
-
-  const quoteComplete = amount !== null && price !== null;
-  const feeKnown = fee !== null;
-
-  const before = availableBalance;
-  let after: number | null = null;
-
-  if (quoteComplete) {
-    const notional = amount * price;
-    const feeAmount = feeKnown ? fee : 0;
-    after = order.side === "buy" ? before - notional - feeAmount : before + notional - feeAmount;
-  }
-
-  return {
-    asset: "native",
-    before,
-    after,
-    // Label unavailable inputs so the UI can render them as estimates.
-    estimated: !quoteComplete || !feeKnown,
-    quoteComplete,
-    feeKnown,
-    fee: feeKnown ? fee : null,
-    unavailable: after === null ? ["after"] : [],
-  };
-}
-
-function rejectResponse({ code, message, status }: TradeRejection) {
-  return NextResponse.json({ code, message }, { status });
-}
+/* … truncated 2228 chars — edit only what you need near the top … */
