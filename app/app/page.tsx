@@ -73,6 +73,75 @@ function HideZeroBalancePreference() {
   );
 }
 
+type AssetIssuerMetadata = {
+  issuerDomain?: string | null;
+  issuerWebsite?: string | null;
+  verificationStatus?: "verified" | "unverified" | null;
+  verificationContext?: string | null;
+};
+
+function getSafeExternalUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function AssetIssuerDetails({ metadata }: { metadata?: AssetIssuerMetadata | null }) {
+  const issuerDomain = metadata?.issuerDomain?.trim() || null;
+  const websiteUrl = getSafeExternalUrl(metadata?.issuerWebsite);
+  const verificationStatus = metadata?.verificationStatus ?? null;
+  const verificationContext = metadata?.verificationContext?.trim() || null;
+
+  if (!issuerDomain && !websiteUrl && !verificationStatus && !verificationContext) {
+    return null;
+  }
+
+  return (
+    <div className="mt-2 space-y-1 text-xs text-slate-400">
+      {issuerDomain && (
+        <p>
+          Issuer domain: <span className="text-slate-200">{issuerDomain}</span>
+        </p>
+      )}
+      {websiteUrl && (
+        <p>
+          Issuer website:{" "}
+          <a
+            href={websiteUrl}
+            target="_blank"
+            rel="noopener noreferrer external"
+            className="text-sky-400 underline underline-offset-2 hover:text-sky-300"
+          >
+            {websiteUrl}
+            <span className="sr-only"> (opens in a new tab)</span>
+            <span aria-hidden="true"> ↗</span>
+          </a>
+        </p>
+      )}
+      {verificationStatus === "verified" && (
+        <p className="text-emerald-400">
+          Verification: verified
+          {verificationContext ? ` — ${verificationContext}` : ""}
+        </p>
+      )}
+      {verificationStatus === "unverified" && (
+        <p>
+          Verification: unverified
+          {verificationContext ? ` — ${verificationContext}` : ""}
+        </p>
+      )}
+      {!verificationStatus && verificationContext && (
+        <p>Verification context: {verificationContext}</p>
+      )}
+    </div>
+  );
+}
+
 export default function AppPage() {
   return (
     <AppShell>
