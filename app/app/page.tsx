@@ -7,6 +7,7 @@ import { SignalCardSkeleton } from "@/components/SignalCardSkeleton";
 import { TransactionHistory } from "@/components/history/TransactionHistory";
 
 const HIDE_ZERO_BALANCE_KEY = "handsoff:hide-zero-balance";
+const RECENT_RECIPIENTS_KEY = "handsoff:recent-recipients";
 
 function SignalFeedSkeleton() {
   return (
@@ -69,6 +70,119 @@ function HideZeroBalancePreference() {
           ? "Zero-balance trustlines are hidden from the primary holdings view. Manage them in the management view."
           : "Zero-balance trustlines are shown in the primary holdings view."}
       </span>
+    </div>
+  );
+}
+
+type RecentRecipient = {
+  address: string;
+  label: string;
+};
+
+function shortenAddress(address: string): string {
+  if (address.length <= 12) return address;
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
+}
+
+function RecentRecipientPicker({
+  onSelect,
+}: {
+  onSelect: (address: string) => void;
+}) {
+  const [recipients, setRecipients] = useState<RecentRecipient[]>([]);
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(RECENT_RECIPIENTS_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          setRecipients(
+            parsed.filter(
+              (item): item is RecentRecipient =>
+                item &&
+                typeof item.address === "string" &&
+                typeof item.label === "string"
+            )
+          );
+        }
+      }
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, []);
+
+  const removeRecipient = useCallback((address: string) => {
+    setRecipients((prev) => {
+      const next = prev.filter((item) => item.address !== address);
+      try {
+        window.localStorage.setItem(RECENT_RECIPIENTS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage access errors.
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleReveal = useCallback((address: string) => {
+    setRevealed((prev) => ({ ...prev, [address]: !prev[address] }));
+  }, []);
+
+  if (recipients.length === 0) return null;
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-slate-950/60 px-4 py-3">
+      <p className="mb-2 text-sm font-medium text-slate-200">Recent recipients</p>
+      <ul className="space-y-2">
+        {recipients.map((recipient) => {
+          const isRevealed = Boolean(revealed[recipient.address]);
+          return (
+            <li
+              key={recipient.address}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2"
+            >
+              <div className="min-w-0">
+                <p className="text-sm text-slate-100">{recipient.label}</p>
+                <p className="break-all font-mono text-xs text-slate-400">
+                  {isRevealed
+                    ? recipient.address
+                    : shortenAddress(recipient.address)}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleReveal(recipient.address)}
+                  className="rounded-lg border border-white/10 px-2 py-1 text-xs text-slate-200 hover:bg-white/5"
+                  aria-label={
+                    isRevealed
+                      ? `Hide full address for ${recipient.label}`
+                      : `Reveal full address for ${recipient.label}`
+                  }
+                >
+                  {isRevealed ? "Hide" : "Reveal"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelect(recipient.address)}
+                  className="rounded-lg border border-sky-500/40 px-2 py-1 text-xs text-sky-300 hover:bg-sky-500/10"
+                >
+                  Use
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeRecipient(recipient.address)}
+                  className="rounded-lg border border-white/10 px-2 py-1 text-xs text-rose-300 hover:bg-rose-500/10"
+                  aria-label={`Remove ${recipient.label} from recent recipients`}
+                >
+                  Remove
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -147,6 +261,7 @@ export default function AppPage() {
     <AppShell>
       <div className="space-y-4">
         <HideZeroBalancePreference />
+        <RecentRecipientPicker onSelect={() => {}} />
         <LiquidityManager />
         <SwapInterface />
         <Suspense fallback={<SignalFeedSkeleton />}>
