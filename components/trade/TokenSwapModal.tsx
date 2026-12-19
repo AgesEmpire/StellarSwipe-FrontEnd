@@ -6,6 +6,16 @@ import { X, ArrowDown, ChevronDown, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QuoteContext, type QuoteContextData } from "@/components/trade/QuoteContext";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+
+const PROTOCOL_FEE_BPS = 15; // 0.15% protocol fee (mock)
+const LIQUIDITY_PROVIDER_FEE_BPS = 30; // 0.30% LP fee (mock)
+const NETWORK_FEE_XLM = 0.00001;
 
 interface Token {
   symbol: string;
@@ -46,6 +56,11 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
     : "—";
   const canConfirm = !!fromAmount && parseFloat(fromAmount) > 0;
 
+  const fromAmountNum = parseFloat(fromAmount) || 0;
+  const protocolFee = (fromAmountNum * PROTOCOL_FEE_BPS) / 10000;
+  const lpFee = (fromAmountNum * LIQUIDITY_PROVIDER_FEE_BPS) / 10000;
+  const totalFee = protocolFee + lpFee;
+
   function handleSwapDirection() {
     setFromToken(toToken);
     setToToken(fromToken);
@@ -69,6 +84,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
   }
 
   return (
+    <TooltipProvider delayDuration={150}>
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         {/* Overlay */}
@@ -227,7 +243,16 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
                     value="< 0.01%"
                     valueClassName="text-green-600 dark:text-green-400"
                   />
-                  <TradeRow label="Network fee" value="~0.00001 XLM" />
+                  <TradeRow label="Network fee" value={`~${NETWORK_FEE_XLM} XLM`} />
+                  <TradeRow
+                    label="Swap fee"
+                    value={`${totalFee.toFixed(6)} ${fromToken.symbol}`}
+                    feeBreakdown={{
+                      protocolFee,
+                      lpFee,
+                      fromSymbol: fromToken.symbol,
+                    }}
+                  />
                 </dl>
                 <QuoteContext context={quoteContext} />
               </section>
@@ -254,6 +279,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+    </TooltipProvider>
   );
 }
 
@@ -275,16 +301,24 @@ function TokenChip({ token }: { token: Token }) {
   );
 }
 
+interface FeeBreakdown {
+  protocolFee: number;
+  lpFee: number;
+  fromSymbol: string;
+}
+
 function TradeRow({
   label,
   hint,
   value,
   valueClassName,
+  feeBreakdown,
 }: {
   label: string;
   hint?: string;
   value: string;
   valueClassName?: string;
+  feeBreakdown?: FeeBreakdown;
 }) {
   return (
     <div className="flex items-center justify-between gap-4">
@@ -294,6 +328,34 @@ function TradeRow({
           <span title={hint} aria-label={hint}>
             <Info className="h-3 w-3" />
           </span>
+        )}
+        {feeBreakdown && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Fee breakdown"
+                className="inline-flex"
+              >
+                <Info className="h-3 w-3" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top" className="w-56">
+              <p className="mb-1 text-xs font-semibold">Fee breakdown</p>
+              <div className="flex items-center justify-between text-xs">
+                <span>Protocol fee (0.15%)</span>
+                <span className="tabular-nums">
+                  {feeBreakdown.protocolFee.toFixed(6)} {feeBreakdown.fromSymbol}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span>Liquidity provider fee (0.30%)</span>
+                <span className="tabular-nums">
+                  {feeBreakdown.lpFee.toFixed(6)} {feeBreakdown.fromSymbol}
+                </span>
+              </div>
+            </TooltipContent>
+          </Tooltip>
         )}
       </dt>
       <dd
