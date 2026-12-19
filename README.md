@@ -313,3 +313,6 @@ Both runners execute automatically in CI on every push/PR. The **Test (Jest)** s
 
 <!-- handsoff-issue-1255 -->
 - #1255: Show progress and recovery actions during trustline creation
+
+<!-- handsoff-issue-1256 -->
+- #1256: Display issuer authorization controls in asset details
