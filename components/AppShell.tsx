@@ -8,6 +8,7 @@ import { useTransactionStore } from "@/store/useTransactionStore";
 import { Button } from "@/components/ui/button";
 import { WalletDropdown } from "@/components/WalletDropdown";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { PWAInstallPrompt } from "@/components/PWAInstallPrompt";
 import { PageTransition } from "@/components/PageTransition";
 import { PortfolioSummaryCards } from "@/components/PortfolioSummaryCards";
 import { OnChainConfirmationStatus } from "@/components/OnChainConfirmationStatus";
@@ -297,6 +298,7 @@ export function AppShell({ children }: AppShellProps) {
             portfolioBalance={portfolioBalance}
           />
         </RouteErrorBoundary>
+        <PWAInstallPrompt />
       </main>
     </PageTransition>
   );
