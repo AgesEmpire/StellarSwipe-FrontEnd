@@ -29,6 +29,7 @@ interface Holding {
   id: string;
   symbol: string;
   balance: string;
+  value?: number | null;
   lastRefreshedAt?: string | number | Date | null;
 }
 
@@ -78,6 +79,17 @@ function HoldingFreshness({ holding }: { holding: Holding }) {
   );
 }
 
+function formatSharePercent(value: number, total: number): string {
+  if (!Number.isFinite(value) || !Number.isFinite(total) || total <= 0) {
+    return "—";
+  }
+  const pct = (value / total) * 100;
+  if (!Number.isFinite(pct)) {
+    return "—";
+  }
+  return `${pct.toFixed(1)}%`;
+}
+
 function PortfolioHoldings({ holdings }: { holdings: Holding[] }) {
   const [announcement, setAnnouncement] = useState("");
   const prevStates = useRef<Record<string, Freshness>>({});
@@ -96,21 +108,47 @@ function PortfolioHoldings({ holdings }: { holdings: Holding[] }) {
     }
   }, [holdings]);
 
+  const totalValue = useMemo(
+    () =>
+      holdings.reduce((sum, h) => {
+        const v = h.value;
+        return typeof v === "number" && Number.isFinite(v) && v > 0 ? sum + v : sum;
+      }, 0),
+    [holdings],
+  );
+
   return (
     <section className="mt-6" aria-label="Portfolio holdings">
       <ul className="space-y-2">
-        {holdings.map((holding) => (
-          <li
-            key={holding.id}
-            className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-950/80 px-4 py-2"
-          >
-            <span className="font-medium">{holding.symbol}</span>
-            <span className="flex items-center gap-2">
-              <span>{holding.balance}</span>
-              <HoldingFreshness holding={holding} />
-            </span>
-          </li>
-        ))}
+        {holdings.map((holding) => {
+          const hasValue =
+            typeof holding.value === "number" && Number.isFinite(holding.value);
+          const share = hasValue
+            ? formatSharePercent(holding.value as number, totalValue)
+            : "—";
+          return (
+            <li
+              key={holding.id}
+              className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-950/80 px-4 py-2"
+            >
+              <span className="font-medium">{holding.symbol}</span>
+              <span className="flex items-center gap-2">
+                <span>{holding.balance}</span>
+                <span
+                  className="text-xs text-slate-400"
+                  title={
+                    hasValue
+                      ? "Share of total portfolio value"
+                      : "Price unavailable"
+                  }
+                >
+                  {share}
+                </span>
+                <HoldingFreshness holding={holding} />
+              </span>
+            </li>
+          );
+        })}
       </ul>
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {announcement}
