@@ -29,6 +29,11 @@ type OpenCopiedPosition = {
   currentValue?: number | string | null;
 };
 
+type TakeProfitTarget = {
+  mode: "price" | "return";
+  value: number;
+};
+
 function formatValue(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === "") return "—";
   const num = typeof value === "number" ? value : Number(value);
@@ -36,10 +41,38 @@ function formatValue(value: number | string | null | undefined): string {
   return num.toLocaleString(undefined, { maximumFractionDigits: 6 });
 }
 
+function validateTakeProfitTarget(
+  mode: "price" | "return",
+  raw: string,
+): { target?: TakeProfitTarget; error?: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { error: "Enter a target value." };
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) return { error: "Target must be a number." };
+  if (mode === "price") {
+    if (num <= 0) return { error: "Target price must be greater than 0." };
+  } else {
+    if (num <= 0) return { error: "Return threshold must be greater than 0%." };
+  }
+  return { target: { mode, value: num } };
+}
+
+function formatTarget(target: TakeProfitTarget): string {
+  if (target.mode === "price") {
+    return `${formatValue(target.value)} (price)`;
+  }
+  return `+${formatValue(target.value)}% (return)`;
+}
+
 function OpenCopiedPositions() {
   const [positions, setPositions] = useState<OpenCopiedPosition[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [targets, setTargets] = useState<Record<string, TakeProfitTarget>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftMode, setDraftMode] = useState<"price" | "return">("price");
+  const [draftValue, setDraftValue] = useState<string>("");
+  const [draftError, setDraftError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -81,6 +114,41 @@ function OpenCopiedPositions() {
       ),
     [positions],
   );
+
+  const startEditing = (positionId: string) => {
+    const existing = targets[positionId];
+    setEditingId(positionId);
+    setDraftMode(existing?.mode ?? "price");
+    setDraftValue(existing ? String(existing.value) : "");
+    setDraftError(null);
+  };
+
+  const cancelEditing = () => {
+    setEditingId(null);
+    setDraftValue("");
+    setDraftError(null);
+  };
+
+  const saveTarget = (positionId: string) => {
+    const { target, error: validationError } = validateTakeProfitTarget(
+      draftMode,
+      draftValue,
+    );
+    if (!target) {
+      setDraftError(validationError ?? "Invalid target.");
+      return;
+    }
+    setTargets((prev) => ({ ...prev, [positionId]: target }));
+    cancelEditing();
+  };
+
+  const clearTarget = (positionId: string) => {
+    setTargets((prev) => {
+      const next = { ...prev };
+      delete next[positionId];
+      return next;
+    });
+  };
 
   return (
     <section
@@ -142,25 +210,131 @@ function OpenCopiedPositions() {
                   <th className="px-3 py-2">Source</th>
                   <th className="px-3 py-2">Entry</th>
                   <th className="px-3 py-2">Current</th>
+                  <th className="px-3 py-2">Take-profit target</th>
                 </tr>
               </thead>
               <tbody>
-                {positions.map((p) => (
-                  <tr key={p.id} className="border-t border-white/5">
-                    <td className="px-3 py-2 font-medium text-white">
-                      {p.asset || "—"}
-                    </td>
-                    <td className="px-3 py-2 text-slate-300">
-                      {p.source || "—"}
-                    </td>
-                    <td className="px-3 py-2 text-slate-300">
-                      {formatValue(p.entryValue)}
-                    </td>
-                    <td className="px-3 py-2 text-slate-300">
-                      {formatValue(p.currentValue)}
-                    </td>
-                  </tr>
-                ))}
+                {positions.map((p) => {
+                  const target = targets[p.id];
+                  const isEditing = editingId === p.id;
+                  return (
+                    <tr key={p.id} className="border-t border-white/5">
+                      <td className="px-3 py-2 font-medium text-white">
+                        {p.asset || "—"}
+                      </td>
+                      <td className="px-3 py-2 text-slate-300">
+                        {p.source || "—"}
+                      </td>
+                      <td className="px-3 py-2 text-slate-300">
+                        {formatValue(p.entryValue)}
+                      </td>
+                      <td className="px-3 py-2 text-slate-300">
+                        {formatValue(p.currentValue)}
+                      </td>
+                      <td className="px-3 py-2 text-slate-300">
+                        {isEditing ? (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                aria-label={`Target type for ${p.asset || p.id}`}
+                                value={draftMode}
+                                onChange={(e) => {
+                                  setDraftMode(
+                                    e.target.value === "return" ? "return" : "price",
+                                  );
+                                  setDraftError(null);
+                                }}
+                                className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+                              >
+                                <option value="price">Target price</option>
+                                <option value="return">Return %</option>
+                              </select>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                step="any"
+                                aria-label={`Take-profit target for ${p.asset || p.id}`}
+                                value={draftValue}
+                                onChange={(e) => {
+                                  setDraftValue(e.target.value);
+                                  setDraftError(null);
+                                }}
+                                placeholder={
+                                  draftMode === "price" ? "e.g. 120.5" : "e.g. 15"
+                                }
+                                className="w-28 rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+                              />
+                            </div>
+                            {draftError && (
+                              <p role="alert" className="text-xs text-red-300">
+                                {draftError}
+                              </p>
+                            )}
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => saveTarget(p.id)}
+                                className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs text-emerald-200 hover:bg-emerald-500/20"
+                              >
+                                Save target
+                              </button>
+                              <button
+                                type="button"
+                                onClick={cancelEditing}
+                                className="rounded-lg border border-white/10 px-2 py-1 text-xs text-slate-300 hover:bg-white/5"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : target ? (
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium text-white">
+                                {formatTarget(target)}
+                              </span>
+                              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] uppercase tracking-wide text-emerald-200">
+                                Active
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400">
+                              Target set — not yet executed.
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => startEditing(p.id)}
+                                className="rounded-lg border border-white/10 px-2 py-1 text-xs text-slate-300 hover:bg-white/5"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => clearTarget(p.id)}
+                                className="rounded-lg border border-white/10 px-2 py-1 text-xs text-slate-300 hover:bg-white/5"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-slate-500">
+                              No target set
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => startEditing(p.id)}
+                              className="rounded-lg border border-white/10 px-2 py-1 text-xs text-slate-300 hover:bg-white/5"
+                            >
+                              Set target
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

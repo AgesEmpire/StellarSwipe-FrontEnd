@@ -41,6 +41,31 @@ type ActivityEntry = {
 };
 
 /**
+ * A take-profit target attached to an individual copied position.
+ * The target is a user-defined threshold only; it is never an executed exit.
+ */
+type TakeProfitTarget = {
+  kind: "price" | "return";
+  value: number;
+  active: boolean;
+};
+
+/**
+ * Validates a take-profit target before it is saved or shown as active.
+ * Returns the normalized target, or null when the input is invalid.
+ */
+function validateTakeProfitTarget(input: unknown): TakeProfitTarget | null {
+  if (!input || typeof input !== "object") return null;
+  const { kind, value } = input as { kind?: unknown; value?: unknown };
+  if (kind !== "price" && kind !== "return") return null;
+  const numeric = typeof value === "string" ? Number(value) : value;
+  if (typeof numeric !== "number" || !Number.isFinite(numeric) || numeric <= 0) {
+    return null;
+  }
+  return { kind, value: numeric, active: true };
+}
+
+/**
  * OpenAPI description of this route, consumed by the docs generator so the
  * published contract stays aligned with the handler below.
  */
@@ -145,6 +170,21 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Validate an optional take-profit target before it can be shown as active.
+  const rawTarget = (order as { takeProfitTarget?: unknown }).takeProfitTarget;
+  let takeProfitTarget: TakeProfitTarget | null = null;
+  if (rawTarget !== undefined && rawTarget !== null) {
+    takeProfitTarget = validateTakeProfitTarget(rawTarget);
+    if (!takeProfitTarget) {
+      return rejectResponse(
+        rejectTrade(
+          TRADE_ERROR_CODES.INVALID_REQUEST,
+          "Take-profit target must be a positive price or return threshold."
+        )
+      );
+    }
+  }
+
   const limitRejection = checkTradeLimits(order, APP_NETWORK);
   if (limitRejection) return rejectResponse(limitRejection);
 
@@ -167,7 +207,11 @@ export async function POST(req: NextRequest) {
   if (balanceRejection) return rejectResponse(balanceRejection);
 
   return NextResponse.json(
-    { ok: true, preview: buildBalancePreview(order, availableBalance) },
+    {
+      ok: true,
+      preview: buildBalancePreview(order, availableBalance),
+      takeProfitTarget,
+    },
     { status: 200 }
   );
 }
@@ -233,4 +277,4 @@ export async function GET(req: NextRequest) {
 
 
 
-/* … truncated 2228 chars — edit only what you need near the top … */
+/* … truncated 72 chars — edit only what you need near the top … */
