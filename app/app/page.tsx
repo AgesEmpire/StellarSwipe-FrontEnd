@@ -132,6 +132,137 @@ function CopyAllocationChart() {
   );
 }
 
+type CopyRuleActivity = {
+  id: string;
+  timestamp: string;
+  setting: string;
+  before?: string;
+  after?: string;
+};
+
+const COPY_RULE_ACTIVITY: CopyRuleActivity[] = [
+  {
+    id: "1",
+    timestamp: "2024-06-01T09:15:00Z",
+    setting: "Max allocation per provider",
+    before: "25%",
+    after: "45%",
+  },
+  {
+    id: "2",
+    timestamp: "2024-06-02T14:30:00Z",
+    setting: "Auto-copy new signals",
+    before: "Off",
+    after: "On",
+  },
+  {
+    id: "3",
+    timestamp: "2024-06-03T18:45:00Z",
+    setting: "Risk multiplier",
+    after: "1.5x",
+  },
+];
+
+function CopyRuleActivityLog() {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const sortedActivity = useMemo(
+    () =>
+      [...COPY_RULE_ACTIVITY].sort(
+        (a, b) =>
+          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+      ),
+    [],
+  );
+
+  const handleKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLUListElement>) => {
+      if (sortedActivity.length === 0) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setActiveIndex((prev) => Math.min(prev + 1, sortedActivity.length - 1));
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setActiveIndex((prev) => Math.max(prev - 1, 0));
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        setActiveIndex(0);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        setActiveIndex(sortedActivity.length - 1);
+      }
+    },
+    [sortedActivity.length],
+  );
+
+  return (
+    <section
+      className="rounded-3xl border border-white/10 bg-slate-950/80 p-4 sm:p-6"
+      aria-label="Copy automation rule activity log"
+    >
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg font-semibold text-white">
+          Copy automation activity
+        </h2>
+        <p className="text-sm text-slate-400">
+          Chronological record of rule changes
+        </p>
+      </div>
+
+      {sortedActivity.length === 0 ? (
+        <p className="text-sm text-slate-400" role="status">
+          No copy automation rule changes yet.
+        </p>
+      ) : (
+        <ul
+          className="space-y-2"
+          role="list"
+          tabIndex={0}
+          aria-label="Copy automation rule changes"
+          onKeyDown={handleKeyDown}
+        >
+          {sortedActivity.map((entry, index) => (
+            <li
+              key={entry.id}
+              tabIndex={-1}
+              aria-current={index === activeIndex ? "true" : undefined}
+              className={`rounded-2xl border p-3 text-sm transition-colors ${
+                index === activeIndex
+                  ? "border-sky-500/60 bg-sky-500/10"
+                  : "border-white/10 bg-slate-900/60"
+              }`}
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-medium text-white">{entry.setting}</span>
+                <time
+                  dateTime={entry.timestamp}
+                  className="text-xs text-slate-400"
+                >
+                  {new Date(entry.timestamp).toLocaleString()}
+                </time>
+              </div>
+              {(entry.before !== undefined || entry.after !== undefined) && (
+                <p className="mt-1 text-slate-300">
+                  {entry.before !== undefined ? (
+                    <span className="text-slate-400">{entry.before}</span>
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                  {" → "}
+                  {entry.after !== undefined ? (
+                    <span className="text-white">{entry.after}</span>
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export default function AppPage() {
   return (
     <AppShell>
@@ -139,6 +270,7 @@ export default function AppPage() {
         <LiquidityManager />
         <SwapInterface />
         <CopyAllocationChart />
+        <CopyRuleActivityLog />
         <Suspense fallback={<SignalFeedSkeleton />}>
           <SignalFeedServer />
         </Suspense>
