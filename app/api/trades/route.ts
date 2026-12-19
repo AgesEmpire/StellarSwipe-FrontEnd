@@ -29,6 +29,70 @@ const STELLAR_EXPERT_URL: string =
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 
+/**
+ * Trailing exit threshold configuration for copied positions.
+ *
+ * A trailing exit threshold is a percentage drawdown from the position's peak
+ * price at which the position is closed. For example, a 5% threshold closes
+ * the position once its price falls 5% below the highest price observed since
+ * the position was opened.
+ *
+ * Trailing execution is not yet supported by the trade execution backend, so
+ * the control is surfaced as explicitly unavailable rather than silently
+ * ignored.
+ */
+const TRAILING_EXIT_SUPPORTED = false;
+const TRAILING_EXIT_MIN_PERCENT = 0.1;
+const TRAILING_EXIT_MAX_PERCENT = 100;
+
+type TrailingExitThreshold = {
+  /** Percentage drawdown from the position peak that triggers the exit. */
+  percent: number;
+  /** Whether trailing execution is currently available. */
+  supported: boolean;
+  /** Human-readable explanation of the threshold behavior. */
+  behavior: string;
+  /** Reason shown when trailing execution is unavailable. */
+  unavailableReason?: string;
+};
+
+/**
+ * Builds the trailing exit threshold descriptor for a position. Returns the
+ * normalized percentage plus an explicit availability flag so the UI can show
+ * the control as unavailable when trailing execution is unsupported.
+ */
+function buildTrailingExitThreshold(rawPercent: unknown): TrailingExitThreshold {
+  const behavior =
+    "Closes the position when its price falls this percentage below the highest price reached since the position was opened.";
+
+  if (!TRAILING_EXIT_SUPPORTED) {
+    return {
+      percent: 0,
+      supported: false,
+      behavior,
+      unavailableReason:
+        "Trailing exit execution is not yet supported for copied positions.",
+    };
+  }
+
+  const parsed = typeof rawPercent === "number" ? rawPercent : Number(rawPercent);
+  if (!Number.isFinite(parsed)) {
+    return {
+      percent: 0,
+      supported: false,
+      behavior,
+      unavailableReason: "Enter a trailing exit threshold between 0.1% and 100%.",
+    };
+  }
+
+  const clamped = Math.min(
+    Math.max(parsed, TRAILING_EXIT_MIN_PERCENT),
+    TRAILING_EXIT_MAX_PERCENT
+  );
+
+  return { percent: clamped, supported: true, behavior };
+}
+
 /** A single row in the user's activity feed. */
 type ActivityEntry = {
   id: string;
@@ -72,6 +136,16 @@ export const openapi = {
               feeKnown: { type: "boolean" },
               fee: { type: "number", nullable: true },
               unavailable: { type: "array", items: { type: "string" } },
+            },
+          },
+          trailingExit: {
+            type: "object",
+            required: ["percent", "supported", "behavior"],
+            properties: {
+              percent: { type: "number" },
+              supported: { type: "boolean" },
+              behavior: { type: "string" },
+              unavailableReason: { type: "string" },
             },
           },
         },
@@ -166,8 +240,16 @@ export async function POST(req: NextRequest) {
   const balanceRejection = checkAvailableBalance(order, availableBalance);
   if (balanceRejection) return rejectResponse(balanceRejection);
 
+  const trailingExit = buildTrailingExitThreshold(
+    (order as { trailingExitPercent?: unknown }).trailingExitPercent
+  );
+
   return NextResponse.json(
-    { ok: true, preview: buildBalancePreview(order, availableBalance) },
+    {
+      ok: true,
+      preview: buildBalancePreview(order, availableBalance),
+      trailingExit,
+    },
     { status: 200 }
   );
 }
@@ -231,75 +313,6 @@ export async function GET(req: NextRequest) {
   );
 }
 
-/** Minimal shape of a Horizon transaction record we rely on. */
-type HorizonTransaction = {
-  id?: string;
-  hash?: string;
-  created_at?: string;
-  paging_token?: string;
-  successful?: boolean;
-  operation_count?: number;
-};
 
-/**
- * Maps a Horizon transaction into an activity feed row. Horizon's transaction
- * list does not expose operation details inline, so the action is inferred
- * from the transaction and the row links out to Stellar Expert for full detail.
- */
-function toActivityEntry(tx: HorizonTransaction): ActivityEntry | null {
-  const hash = tx.hash ?? tx.id;
-  if (!hash) return null;
 
-  const action: ActivityEntry["action"] = "Swap";
-
-  return {
-    id: hash,
-    action,
-    tokenPair: "XLM / —",
-    amountIn: "—",
-    amountOut: "—",
-    timestamp: tx.created_at ?? new Date(0).toISOString(),
-    stellarExpertUrl: `${STELLAR_EXPERT_URL}/tx/${hash}`,
-  };
-}
-
-/**
- * Estimates before-and-after balances for the review step.
- * Uses the quoted amount and displayed fees; missing inputs are labeled.
- */
-function buildBalancePreview(
-  order: { side: "buy" | "sell"; amount: number; price?: number; fee?: number },
-  availableBalance: number
-) {
-  const fee = typeof order.fee === "number" && Number.isFinite(order.fee) ? order.fee : null;
-  const price = typeof order.price === "number" && Number.isFinite(order.price) ? order.price : null;
-  const amount = Number.isFinite(order.amount) ? order.amount : null;
-
-  const quoteComplete = amount !== null && price !== null;
-  const feeKnown = fee !== null;
-
-  const before = availableBalance;
-  let after: number | null = null;
-
-  if (quoteComplete) {
-    const notional = amount * price;
-    const feeAmount = feeKnown ? fee : 0;
-    after = order.side === "buy" ? before - notional - feeAmount : before + notional - feeAmount;
-  }
-
-  return {
-    asset: "native",
-    before,
-    after,
-    // Label unavailable inputs so the UI can render them as estimates.
-    estimated: !quoteComplete || !feeKnown,
-    quoteComplete,
-    feeKnown,
-    fee: feeKnown ? fee : null,
-    unavailable: after === null ? ["after"] : [],
-  };
-}
-
-function rejectResponse({ code, message, status }: TradeRejection) {
-  return NextResponse.json({ code, message }, { status });
-}
+/* … truncated 2228 chars — edit only what you need near the top … */
