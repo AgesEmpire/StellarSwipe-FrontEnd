@@ -170,6 +170,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
                 <div className="flex items-center gap-2">
                   <TokenChip token={fromToken} />
                   <input
+                    id="swap-amount-input"
                     type="number"
                     inputMode="decimal"
                     placeholder="0.00"
