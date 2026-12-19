@@ -1,7 +1,7 @@
 "use client";
 
 import { ReactNode, useId, useState } from "react";
-import { Bell, Globe2, History, LayoutGrid, Moon, Network, Palette, Search, Wallet2, X } from "lucide-react";
+import { Bell, Globe2, History, LayoutGrid, Moon, Network, Palette, Search, Tags, Wallet2, X } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { AccentColorPicker } from "@/components/AccentColorPicker";
 import { HighContrastPreview } from "@/components/HighContrastPreview";
@@ -14,6 +14,7 @@ import { LanguageSelector } from "@/components/LanguageSelector";
 import { NotificationManageMenu } from "@/components/NotificationManageMenu";
 import { QuietHoursSettings } from "@/components/QuietHoursSettings";
 import { NetworkSwitcher } from "@/components/NetworkSwitcher";
+import { RecipientLabels } from "@/components/wallet/RecipientLabels";
 import { SettingsHistory } from "@/components/SettingsHistory";
 import { useCurrencyStore } from "@/store/useCurrencyStore";
 import { useFeedDensityStore } from "@/store/useFeedDensityStore";
@@ -201,6 +202,17 @@ export function PreferencesHub() {
         description="Preview what a network change affects before switching."
       >
         <NetworkSwitcher />
+      </PreferencesSection>
+
+      <PreferencesSection
+        id="prefs-recipients"
+        icon={<Tags size={16} aria-hidden="true" />}
+        title="Recipient labels"
+        description="Name public Stellar addresses you use often. Labels are saved only in this browser."
+      >
+        <SettingAnchor id="setting-recipient-labels">
+          <RecipientLabels />
+        </SettingAnchor>
       </PreferencesSection>
 
       <PreferencesSection

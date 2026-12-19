@@ -70,6 +70,13 @@ export const SETTINGS_INDEX: SettingsSearchEntry[] = [
     keywords: ["usd", "eur", "money", "p&l", "price"],
   },
   {
+    id: "setting-recipient-labels",
+    label: "Recipient labels",
+    section: "Recipient labels",
+    sectionId: "prefs-recipients",
+    keywords: ["wallet address", "contacts", "address book", "stellar"],
+  },
+  {
     id: "setting-language",
     label: "App language",
     section: "Language",
