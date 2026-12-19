@@ -2,10 +2,11 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, ArrowDown, ChevronDown, Info } from "lucide-react";
+import { X, ArrowDown, ChevronDown, Info, Share2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QuoteContext, type QuoteContextData } from "@/components/trade/QuoteContext";
+import { buildSwapLink } from "@/lib/swapLink";
 
 interface Token {
   symbol: string;
@@ -30,13 +31,53 @@ interface TokenSwapModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   quoteContext?: QuoteContextData;
+  /** Pre-fill the swap from a shareable link (#1212), e.g. ?swapFrom=XLM&swapTo=USDC&swapAmount=100. */
+  initialFromSymbol?: string | null;
+  initialToSymbol?: string | null;
+  initialAmount?: string | null;
 }
 
-export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapModalProps) {
+export function TokenSwapModal({
+  open,
+  onOpenChange,
+  quoteContext,
+  initialFromSymbol,
+  initialToSymbol,
+  initialAmount,
+}: TokenSwapModalProps) {
   const [fromToken, setFromToken] = React.useState<Token>(TOKENS[0]);
   const [toToken, setToToken] = React.useState<Token>(TOKENS[1]);
   const [fromAmount, setFromAmount] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+
+  // Apply pre-filled params from a shareable swap link when the modal opens.
+  React.useEffect(() => {
+    if (!open) return;
+    const findToken = (symbol?: string | null) =>
+      symbol
+        ? TOKENS.find((t) => t.symbol.toUpperCase() === symbol.toUpperCase())
+        : undefined;
+    const from = findToken(initialFromSymbol);
+    const to = findToken(initialToSymbol);
+    if (from) setFromToken(from);
+    if (to) setToToken(to);
+    if (initialAmount && Number(initialAmount) > 0) {
+      setFromAmount(initialAmount);
+    }
+    // Only applied once, right when the modal is opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  /** Shareable link for the current from/to/amount selection (#1212). */
+  const shareableLink = React.useMemo(() => {
+    const base =
+      typeof window === "undefined" ? "/app" : `${window.location.origin}/app`;
+    return buildSwapLink(base, {
+      from: fromToken.symbol,
+      to: toToken.symbol,
+      amount: fromAmount,
+    });
+  }, [fromToken.symbol, toToken.symbol, fromAmount]);
 
   const toAmount = fromAmount
     ? (parseFloat(fromAmount) * EXCHANGE_RATE).toFixed(6)
@@ -106,7 +147,21 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
           {/* ── Header ─────────────────────────────────────────────────── */}
           <div className="flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4">
             <Dialog.Title className="text-lg font-semibold">Swap</Dialog.Title>
-            <Dialog.Close asChild>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-10 w-10 rounded-full"
+                aria-label="Copy shareable swap link"
+                onClick={() => {
+                  if (typeof navigator !== "undefined" && navigator.clipboard) {
+                    navigator.clipboard.writeText(shareableLink).catch(() => {});
+                  }
+                }}
+              >
+                <Share2 className="h-4 w-4" aria-hidden="true" />
+              </Button>
+              <Dialog.Close asChild>
               <Button
                 variant="ghost"
                 size="icon"
@@ -115,7 +170,8 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
               >
                 <X className="h-4 w-4" />
               </Button>
-            </Dialog.Close>
+              </Dialog.Close>
+            </div>
           </div>
 
           {/* ── Scrollable body ─────────────────────────────────────────── */}
