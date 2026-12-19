@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { SignalFeedServer } from "@/components/signal/SignalFeedServer";
 import { SignalCardSkeleton } from "@/components/SignalCardSkeleton";
@@ -30,6 +30,12 @@ interface Holding {
   symbol: string;
   balance: string;
   lastRefreshedAt?: string | number | Date | null;
+}
+
+interface BalanceSnapshot {
+  date: string;
+  currency: string;
+  totalValue: number;
 }
 
 function getFreshness(lastRefreshedAt?: string | number | Date | null): {
@@ -113,8 +119,69 @@ function PortfolioHoldings({ holdings }: { holdings: Holding[] }) {
   );
 }
 
+function HistoricalBalanceSnapshot({ snapshots }: { snapshots: BalanceSnapshot[] }) {
+  const [selectedDate, setSelectedDate] = useState("");
+
+  const sortedSnapshots = useMemo(
+    () => [...snapshots].sort((a, b) => a.date.localeCompare(b.date)),
+    [snapshots],
+  );
+
+  const selectedSnapshot = useMemo(
+    () => sortedSnapshots.find((snapshot) => snapshot.date === selectedDate),
+    [sortedSnapshots, selectedDate],
+  );
+
+  const latestAvailableDate = sortedSnapshots[sortedSnapshots.length - 1]?.date;
+
+  return (
+    <section className="mt-6" aria-label="Historical balance snapshot">
+      <div className="rounded-xl border border-white/10 bg-slate-950/80 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-slate-200">Historical balance</h2>
+          <label className="flex items-center gap-2 text-xs text-slate-400">
+            <span>Date</span>
+            <input
+              type="date"
+              value={selectedDate}
+              max={latestAvailableDate}
+              onChange={(event) => setSelectedDate(event.target.value)}
+              className="rounded-md border border-white/10 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+              aria-label="Select historical balance date"
+            />
+          </label>
+        </div>
+
+        {!selectedDate ? (
+          <p className="mt-3 text-xs text-slate-400">
+            Select a prior date to inspect the portfolio value from available history.
+          </p>
+        ) : selectedSnapshot ? (
+          <div className="mt-3 flex flex-wrap items-baseline gap-2">
+            <span className="text-lg font-semibold text-slate-100">
+              {selectedSnapshot.totalValue.toLocaleString(undefined, {
+                style: "currency",
+                currency: selectedSnapshot.currency,
+              })}
+            </span>
+            <span className="text-xs text-slate-400">
+              {selectedSnapshot.currency} on {selectedSnapshot.date}
+            </span>
+          </div>
+        ) : (
+          <p className="mt-3 text-xs text-amber-400" role="status">
+            No historical balance is available for {selectedDate}. Today&apos;s value is not shown
+            in its place.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export default function AppPage() {
   const [holdings] = useState<Holding[]>([]);
+  const [balanceSnapshots] = useState<BalanceSnapshot[]>([]);
 
   return (
     <AppShell>
@@ -126,6 +193,7 @@ export default function AppPage() {
         </Suspense>
       </div>
       <PortfolioHoldings holdings={holdings} />
+      <HistoricalBalanceSnapshot snapshots={balanceSnapshots} />
       <section className="mt-6" aria-label="Transaction history">
         <TransactionHistory />
       </section>
