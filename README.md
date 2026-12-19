@@ -316,3 +316,6 @@ Both runners execute automatically in CI on every push/PR. The **Test (Jest)** s
 
 <!-- handsoff-issue-1256 -->
 - #1256: Display issuer authorization controls in asset details
+
+<!-- handsoff-issue-1257 -->
+- #1257: Add issuer-based filters to asset search results
