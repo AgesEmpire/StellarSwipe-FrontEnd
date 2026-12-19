@@ -32,7 +32,6 @@ function formatPercent(value: number | null | undefined): string {
   }
   return `${(value * 100).toFixed(2)}%`;
 }
-=======
 
 /**
  * Explains the 0.1% platform fee and provider reward split in plain language.

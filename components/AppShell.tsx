@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { motion, useReducedMotion } from "framer-motion";
 import { useWallet } from "@/hooks/useWallet";
@@ -21,6 +21,12 @@ import { SignalFeedErrorBoundary } from "@/components/signal/SignalFeedErrorBoun
 import { useFocusReturn } from "@/hooks/useFocusReturn";
 import { PrivacyToggle } from "@/components/PrivacyToggle";
 import { RestartWalkthroughButton } from "@/components/RestartWalkthroughButton";
+import { TradeDraftRecoveryPrompt } from "@/components/TradeDraftRecoveryPrompt";
+import {
+  clearTradeDraft,
+  loadTradeDraft,
+  type TradeDraft,
+} from "@/lib/tradeDraft";
 
 // Heavy/optional panels deferred out of the initial /app bundle — they're
 // not needed for first paint (modals only open on interaction, charts and
@@ -65,6 +71,30 @@ export function AppShell({ children }: AppShellProps) {
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [marketPrice, setMarketPrice] = useState(0.4821);
   const [loading, setLoading] = useState(false);
+  const [draftPrompt, setDraftPrompt] = useState<TradeDraft | null>(null);
+  const [recoveredDraft, setRecoveredDraft] = useState<TradeDraft | null>(null);
+
+  // Offer to recover an unfinished trade draft when returning to the app
+  useEffect(() => {
+    setDraftPrompt(loadTradeDraft());
+  }, []);
+
+  const handleRestoreDraft = () => {
+    if (!draftPrompt) return;
+    setRecoveredDraft(draftPrompt);
+    setDraftPrompt(null);
+    setModalOpen(true);
+  };
+
+  const handleDiscardDraft = () => {
+    clearTradeDraft();
+    setDraftPrompt(null);
+  };
+
+  const handleCloseTradeModal = () => {
+    setModalOpen(false);
+    setRecoveredDraft(null);
+  };
 
   const handleTrade = (pair: string, price: number) => {
     setMarketPrice(price);
@@ -155,6 +185,13 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <PageTransition>
+      {draftPrompt && (
+        <TradeDraftRecoveryPrompt
+          draft={draftPrompt}
+          onRestore={handleRestoreDraft}
+          onDiscard={handleDiscardDraft}
+        />
+      )}
       <main
         id="main-content"
         tabIndex={-1}
@@ -217,7 +254,10 @@ export function AppShell({ children }: AppShellProps) {
                       Preview skeleton
                     </button>
                     <button
-                      onClick={() => setModalOpen(true)}
+                      onClick={() => {
+                        setRecoveredDraft(null);
+                        setModalOpen(true);
+                      }}
                       className="text-xs text-foreground-subtle hover:text-foreground-muted underline transition-colors"
                     >
                       Open trade modal
@@ -243,7 +283,9 @@ export function AppShell({ children }: AppShellProps) {
 
         <TradeModal
           open={modalOpen}
-          onClose={() => setModalOpen(false)}
+          onClose={handleCloseTradeModal}
+          initialDraft={recoveredDraft}
+          onQuoteRefresh={async () => marketPrice}
           marketPrice={marketPrice}
           walletBalance={250}
           portfolioBalance={portfolioBalance}
