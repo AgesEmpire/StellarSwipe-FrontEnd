@@ -146,6 +146,98 @@ function CopyRuleEligibility() {
   );
 }
 
+const BASE_RESERVE_XLM = 1;
+const SUBENTRY_RESERVE_XLM = 0.5;
+
+function MinimumBalanceExplainer() {
+  const [balance, setBalance] = useState(10);
+  const [trustlines, setTrustlines] = useState(0);
+  const [subentries, setSubentries] = useState(0);
+  const [plannedTrustlines, setPlannedTrustlines] = useState(0);
+  const [plannedSubentries, setPlannedSubentries] = useState(0);
+
+  const currentReserve = useMemo(
+    () => BASE_RESERVE_XLM + (trustlines + subentries) * SUBENTRY_RESERVE_XLM,
+    [trustlines, subentries],
+  );
+  const plannedReserve = useMemo(
+    () =>
+      BASE_RESERVE_XLM +
+      (trustlines + plannedTrustlines + subentries + plannedSubentries) *
+        SUBENTRY_RESERVE_XLM,
+    [trustlines, plannedTrustlines, subentries, plannedSubentries],
+  );
+  const currentSpendable = Math.max(0, balance - currentReserve);
+  const plannedSpendable = Math.max(0, balance - plannedReserve);
+
+  const numberInput = (
+    label: string,
+    value: number,
+    onChange: (value: number) => void,
+    step = 1,
+  ) => (
+    <label className="flex flex-col gap-1 text-xs text-slate-400">
+      {label}
+      <input
+        type="number"
+        min={0}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
+        className="rounded-lg border border-white/10 bg-slate-900/60 px-2 py-1 text-sm text-white"
+      />
+    </label>
+  );
+
+  return (
+    <section
+      className="rounded-3xl border border-white/10 bg-slate-950/80 p-4 sm:p-6 space-y-4"
+      aria-label="Stellar minimum-balance explainer"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-white">
+          Stellar minimum-balance explainer
+        </h2>
+        <span className="text-xs font-medium text-slate-400">
+          Estimates only
+        </span>
+      </div>
+      <p className="text-xs text-slate-400">
+        Stellar accounts must hold a base reserve plus a reserve for each
+        trustline and subentry. Values below are estimates based on the
+        standard reserve amounts and may differ from network settings.
+      </p>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {numberInput("XLM balance", balance, setBalance, 0.5)}
+        {numberInput("Current trustlines", trustlines, setTrustlines)}
+        {numberInput("Current subentries", subentries, setSubentries)}
+        {numberInput("Planned trustlines", plannedTrustlines, setPlannedTrustlines)}
+        {numberInput("Planned subentries", plannedSubentries, setPlannedSubentries)}
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2">
+          <p className="text-xs text-slate-400">Current (estimate)</p>
+          <p className="text-sm text-white">
+            Reserved: {currentReserve.toFixed(2)} XLM
+          </p>
+          <p className="text-sm text-emerald-400">
+            Spendable: {currentSpendable.toFixed(2)} XLM
+          </p>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2">
+          <p className="text-xs text-slate-400">After planned changes (estimate)</p>
+          <p className="text-sm text-white">
+            Reserved: {plannedReserve.toFixed(2)} XLM
+          </p>
+          <p className="text-sm text-emerald-400">
+            Spendable: {plannedSpendable.toFixed(2)} XLM
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function AppPage() {
   return (
     <AppShell>
@@ -153,6 +245,7 @@ export default function AppPage() {
         <LiquidityManager />
         <SwapInterface />
         <CopyRuleEligibility />
+        <MinimumBalanceExplainer />
         <Suspense fallback={<SignalFeedSkeleton />}>
           <SignalFeedServer />
         </Suspense>
