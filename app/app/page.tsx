@@ -29,6 +29,7 @@ type FollowedProvider = {
 };
 
 const COPY_CAPITAL_TOTAL = 10_000;
+const COPY_RISK_ACK_KEY = "copy-trading-risk-acknowledged";
 
 const INITIAL_FOLLOWED_PROVIDERS: FollowedProvider[] = [
   { id: "provider-1", name: "Provider 1", currentUsage: 1_250 },
@@ -133,9 +134,39 @@ function CopyAllocationLimits() {
   );
 }
 
+function CopyRiskExplanation() {
+  return (
+    <div className="space-y-2 text-sm text-slate-300">
+      <p>
+        Automated copying mirrors another trader&apos;s trades in your account.
+        Their decisions may not match your goals, and you can lose money even
+        when the trader you follow is experienced.
+      </p>
+      <ul className="list-disc space-y-1 pl-5 text-slate-400">
+        <li>Copied trades execute automatically and may happen while you are away.</li>
+        <li>Market conditions, slippage, and fees can make your results differ from the trader&apos;s.</li>
+        <li>Past performance does not guarantee future results.</li>
+      </ul>
+    </div>
+  );
+}
+
 function GlobalCopyTradingControl() {
   const [isPaused, setIsPaused] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [showRisk, setShowRisk] = useState(false);
+  const [riskChecked, setRiskChecked] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(COPY_RISK_ACK_KEY) === "true") {
+        setAcknowledged(true);
+      }
+    } catch {
+      // Storage unavailable — keep automation disabled until acknowledged.
+    }
+  }, []);
 
   const handleToggle = useCallback(() => {
     if (isPaused) {
@@ -149,6 +180,17 @@ function GlobalCopyTradingControl() {
     setIsPaused(true);
     setConfirming(false);
   }, []);
+
+  const handleAcknowledge = useCallback(() => {
+    if (!riskChecked) return;
+    setAcknowledged(true);
+    setShowRisk(false);
+    try {
+      window.localStorage.setItem(COPY_RISK_ACK_KEY, "true");
+    } catch {
+      // Storage unavailable — acknowledgement still applies for this session.
+    }
+  }, [riskChecked]);
 
   return (
     <section
@@ -175,24 +217,93 @@ function GlobalCopyTradingControl() {
           {isPaused ? "Paused" : "Active"}
         </span>
       </header>
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={handleToggle}
-          className={
-            isPaused
-              ? "rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-              : "rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400"
-          }
+      {!acknowledged ? (
+        <div className="space-y-3">
+          <p className="text-sm text-amber-200">
+            Automated copying is disabled until you review and acknowledge the
+            risks.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowRisk(true)}
+            className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            Review risks and enable automation
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleToggle}
+            className={
+              isPaused
+                ? "rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                : "rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400"
+            }
+          >
+            {isPaused ? "Resume copy trading" : "Pause copy trading"}
+          </button>
+          <span className="text-sm text-slate-400">
+            {isPaused
+              ? "Automated copying is paused across all providers."
+              : "Automated copying is active across all providers."}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowRisk(true)}
+            className="rounded-xl border border-white/10 bg-slate-900/60 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-900"
+          >
+            Review copy trading risks
+          </button>
+        </div>
+      )}
+      {showRisk && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Automated copying risk acknowledgement"
+          className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 space-y-3"
         >
-          {isPaused ? "Resume copy trading" : "Pause copy trading"}
-        </button>
-        <span className="text-sm text-slate-400">
-          {isPaused
-            ? "Automated copying is paused across all providers."
-            : "Automated copying is active across all providers."}
-        </span>
-      </div>
+          <h3 className="text-base font-semibold text-white">
+            Risks of automated copying
+          </h3>
+          <CopyRiskExplanation />
+          {!acknowledged && (
+            <label className="flex items-start gap-2 text-sm text-amber-100">
+              <input
+                type="checkbox"
+                checked={riskChecked}
+                onChange={(e) => setRiskChecked(e.target.checked)}
+                className="mt-1"
+              />
+              <span>
+                I understand the risks of automated copying and want to enable
+                it.
+              </span>
+            </label>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {!acknowledged && (
+              <button
+                type="button"
+                onClick={handleAcknowledge}
+                disabled={!riskChecked}
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Acknowledge and enable
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowRisk(false)}
+              className="rounded-xl border border-white/10 bg-slate-900/60 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-900"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
       {confirming && (
         <div
           role="dialog"
@@ -224,24 +335,5 @@ function GlobalCopyTradingControl() {
         </div>
       )}
     </section>
-  );
-}
-
-export default function AppPage() {
-  return (
-    <AppShell>
-      <div className="space-y-4">
-        <GlobalCopyTradingControl />
-        <LiquidityManager />
-        <SwapInterface />
-        <CopyAllocationLimits />
-        <Suspense fallback={<SignalFeedSkeleton />}>
-          <SignalFeedServer />
-        </Suspense>
-      </div>
-      <section className="mt-6" aria-label="Transaction history">
-        <TransactionHistory />
-      </section>
-    </AppShell>
   );
 }
