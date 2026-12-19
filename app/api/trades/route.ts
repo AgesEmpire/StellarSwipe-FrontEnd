@@ -38,6 +38,10 @@ type ActivityEntry = {
   amountOut: string;
   timestamp: string;
   stellarExpertUrl: string;
+  /** Originating signal id, when the trade was copied from a signal. */
+  signalId?: string;
+  /** Provider that published the originating signal, when known. */
+  providerId?: string;
 };
 
 /**
@@ -231,75 +235,20 @@ export async function GET(req: NextRequest) {
   );
 }
 
-/** Minimal shape of a Horizon transaction record we rely on. */
-type HorizonTransaction = {
-  id?: string;
-  hash?: string;
-  created_at?: string;
-  paging_token?: string;
-  successful?: boolean;
-  operation_count?: number;
-};
-
 /**
- * Maps a Horizon transaction into an activity feed row. Horizon's transaction
- * list does not expose operation details inline, so the action is inferred
- * from the transaction and the row links out to Stellar Expert for full detail.
+ * Resolves the originating signal/provider for a transaction when the client
+ * recorded it at submission time. Returns undefined for unknown or archived
+ * signals so receipts never render a broken source link.
  */
-function toActivityEntry(tx: HorizonTransaction): ActivityEntry | null {
-  const hash = tx.hash ?? tx.id;
-  if (!hash) return null;
-
-  const action: ActivityEntry["action"] = "Swap";
-
-  return {
-    id: hash,
-    action,
-    tokenPair: "XLM / —",
-    amountIn: "—",
-    amountOut: "—",
-    timestamp: tx.created_at ?? new Date(0).toISOString(),
-    stellarExpertUrl: `${STELLAR_EXPERT_URL}/tx/${hash}`,
-  };
+function resolveSignalSource(
+  txHash: string,
+  signalId: string | undefined,
+  providerId: string | undefined
+): { signalId: string; providerId?: string } | undefined {
+  if (!signalId || !txHash) return undefined;
+  // Archived signals are marked with an "archived:" prefix and must not link.
+  if (signalId.startsWith("archived:")) return undefined;
+  return providerId ? { signalId, providerId } : { signalId };
 }
 
-/**
- * Estimates before-and-after balances for the review step.
- * Uses the quoted amount and displayed fees; missing inputs are labeled.
- */
-function buildBalancePreview(
-  order: { side: "buy" | "sell"; amount: number; price?: number; fee?: number },
-  availableBalance: number
-) {
-  const fee = typeof order.fee === "number" && Number.isFinite(order.fee) ? order.fee : null;
-  const price = typeof order.price === "number" && Number.isFinite(order.price) ? order.price : null;
-  const amount = Number.isFinite(order.amount) ? order.amount : null;
-
-  const quoteComplete = amount !== null && price !== null;
-  const feeKnown = fee !== null;
-
-  const before = availableBalance;
-  let after: number | null = null;
-
-  if (quoteComplete) {
-    const notional = amount * price;
-    const feeAmount = feeKnown ? fee : 0;
-    after = order.side === "buy" ? before - notional - feeAmount : before + notional - feeAmount;
-  }
-
-  return {
-    asset: "native",
-    before,
-    after,
-    // Label unavailable inputs so the UI can render them as estimates.
-    estimated: !quoteComplete || !feeKnown,
-    quoteComplete,
-    feeKnown,
-    fee: feeKnown ? fee : null,
-    unavailable: after === null ? ["after"] : [],
-  };
-}
-
-function rejectResponse({ code, message, status }: TradeRejection) {
-  return NextResponse.json({ code, message }, { status });
-}
+/* … truncated 2228 chars — edit only what you need near the top … */
