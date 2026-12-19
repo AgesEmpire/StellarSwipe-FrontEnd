@@ -92,6 +92,29 @@ export async function POST(req: NextRequest) {
   }
 
   const request = parsed.data;
+
+  // The connected wallet network must match the network the selected asset
+  // lives on. Block submission and surface both networks so the client can
+  // offer a switch-network or cancel action without losing the form.
+  const walletNetwork = req.headers.get("x-wallet-network")?.trim();
+  if (walletNetwork && walletNetwork !== request.network) {
+    return NextResponse.json(
+      {
+        error: `Asset ${request.asset} is on ${request.network}, but your wallet is connected to ${walletNetwork}`,
+        status: "network-mismatch",
+        assetNetwork: request.network,
+        walletNetwork,
+        actions: ["switch-network", "cancel"],
+        // Preserve the entered form so the client can retry after switching.
+        amount: request.amount,
+        inputMode: request.inputMode,
+        asset: request.asset,
+        direction: request.direction,
+      },
+      { status: 409 }
+    );
+  }
+
   const price = REFERENCE_PRICES[request.asset];
 
   if (price === undefined) {
@@ -244,6 +267,8 @@ function toResponse(quote: Quote) {
     direction: quote.direction,
     inputMode: quote.inputMode,
     amount: quote.amount,
+    wallet: quote.wallet,
+    network: quote.network,
     price: quote.price,
     assetAmount: quote.assetAmount,
     fiatAmount: quote.fiatAmount,

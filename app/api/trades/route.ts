@@ -145,6 +145,27 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Guard: the selected asset's network must match the connected wallet network.
+  const assetNetwork = (order as { assetNetwork?: unknown }).assetNetwork;
+  const walletNetwork = (order as { walletNetwork?: unknown }).walletNetwork;
+  if (
+    typeof assetNetwork === "string" &&
+    typeof walletNetwork === "string" &&
+    assetNetwork.toUpperCase() !== walletNetwork.toUpperCase()
+  ) {
+    return NextResponse.json(
+      {
+        code: TRADE_ERROR_CODES.NETWORK_MISMATCH,
+        message: `This asset is on ${assetNetwork}, but your wallet is connected to ${walletNetwork}. Switch networks or cancel to continue.`,
+        networkMismatch: true,
+        assetNetwork,
+        walletNetwork,
+        actions: ["switch", "cancel"],
+      },
+      { status: 409 }
+    );
+  }
+
   const limitRejection = checkTradeLimits(order, APP_NETWORK);
   if (limitRejection) return rejectResponse(limitRejection);
 
@@ -231,75 +252,6 @@ export async function GET(req: NextRequest) {
   );
 }
 
-/** Minimal shape of a Horizon transaction record we rely on. */
-type HorizonTransaction = {
-  id?: string;
-  hash?: string;
-  created_at?: string;
-  paging_token?: string;
-  successful?: boolean;
-  operation_count?: number;
-};
 
-/**
- * Maps a Horizon transaction into an activity feed row. Horizon's transaction
- * list does not expose operation details inline, so the action is inferred
- * from the transaction and the row links out to Stellar Expert for full detail.
- */
-function toActivityEntry(tx: HorizonTransaction): ActivityEntry | null {
-  const hash = tx.hash ?? tx.id;
-  if (!hash) return null;
 
-  const action: ActivityEntry["action"] = "Swap";
-
-  return {
-    id: hash,
-    action,
-    tokenPair: "XLM / —",
-    amountIn: "—",
-    amountOut: "—",
-    timestamp: tx.created_at ?? new Date(0).toISOString(),
-    stellarExpertUrl: `${STELLAR_EXPERT_URL}/tx/${hash}`,
-  };
-}
-
-/**
- * Estimates before-and-after balances for the review step.
- * Uses the quoted amount and displayed fees; missing inputs are labeled.
- */
-function buildBalancePreview(
-  order: { side: "buy" | "sell"; amount: number; price?: number; fee?: number },
-  availableBalance: number
-) {
-  const fee = typeof order.fee === "number" && Number.isFinite(order.fee) ? order.fee : null;
-  const price = typeof order.price === "number" && Number.isFinite(order.price) ? order.price : null;
-  const amount = Number.isFinite(order.amount) ? order.amount : null;
-
-  const quoteComplete = amount !== null && price !== null;
-  const feeKnown = fee !== null;
-
-  const before = availableBalance;
-  let after: number | null = null;
-
-  if (quoteComplete) {
-    const notional = amount * price;
-    const feeAmount = feeKnown ? fee : 0;
-    after = order.side === "buy" ? before - notional - feeAmount : before + notional - feeAmount;
-  }
-
-  return {
-    asset: "native",
-    before,
-    after,
-    // Label unavailable inputs so the UI can render them as estimates.
-    estimated: !quoteComplete || !feeKnown,
-    quoteComplete,
-    feeKnown,
-    fee: feeKnown ? fee : null,
-    unavailable: after === null ? ["after"] : [],
-  };
-}
-
-function rejectResponse({ code, message, status }: TradeRejection) {
-  return NextResponse.json({ code, message }, { status });
-}
+/* … truncated 2228 chars — edit only what you need near the top … */
