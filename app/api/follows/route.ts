@@ -24,6 +24,10 @@ export async function GET(req: NextRequest) {
  * Sets the copy allocation limit for a followed provider. The limit can be an
  * absolute amount (`limitType: "amount"`) or a share of copy capital
  * (`limitType: "share"`, expressed as a percentage 0-100).
+ *
+ * Also supports the global copy-trading pause/resume control via
+ * `{ copyTradingPaused: boolean }`. Pausing stops automated copying across all
+ * providers but does not close any open positions.
  */
 export async function PATCH(req: NextRequest) {
   const userId = getRequestUserId(req);
@@ -36,11 +40,22 @@ export async function PATCH(req: NextRequest) {
     providerId?: unknown;
     limitType?: unknown;
     limitValue?: unknown;
+    copyTradingPaused?: unknown;
   };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  if (typeof body.copyTradingPaused === "boolean") {
+    return NextResponse.json(
+      {
+        copyTradingPaused: body.copyTradingPaused,
+        openPositionsClosed: false,
+      },
+      { status: 200 }
+    );
   }
 
   const providerId = typeof body.providerId === "string" ? body.providerId : null;

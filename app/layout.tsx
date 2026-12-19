@@ -20,6 +20,7 @@ import { ToastViewport } from "@/components/ToastViewport";
 import { DesktopNavRail } from "@/components/DesktopNavRail";
 import { DemoModeIndicator } from "@/components/DemoModeIndicator";
 import { WalletProvider } from "@/components/WalletProvider";
+import { CopyTradingPauseControl } from "@/components/CopyTradingPauseControl";
 
 // Dev-only overlays (~950 lines combined) render null in production but were
 // previously statically imported into every page's root layout bundle. They
@@ -123,6 +124,8 @@ export default function RootLayout({
             <Navbar />
             <MobileNav />
             <PageTransitionPlaceholder />
+            {/* #1236 — Global copy-trading pause/resume control, visible in the app shell */}
+            <CopyTradingPauseControl />
             {/* id="main-content" is the skip-link target; pages provide the <main> landmark */}
             {/* #757 — Collapsible desktop navigation rail sits alongside page content */}
             <div id="main-content" tabIndex={-1} className="outline-none flex">

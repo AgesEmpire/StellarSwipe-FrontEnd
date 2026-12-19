@@ -133,10 +133,105 @@ function CopyAllocationLimits() {
   );
 }
 
+function GlobalCopyTradingControl() {
+  const [isPaused, setIsPaused] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  const handleToggle = useCallback(() => {
+    if (isPaused) {
+      setIsPaused(false);
+      return;
+    }
+    setConfirming(true);
+  }, [isPaused]);
+
+  const confirmPause = useCallback(() => {
+    setIsPaused(true);
+    setConfirming(false);
+  }, []);
+
+  return (
+    <section
+      className="rounded-3xl border border-white/10 bg-slate-950/80 p-4 sm:p-6 space-y-4"
+      aria-label="Global copy trading control"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold text-white">
+            Global copy trading
+          </h2>
+          <p className="text-sm text-slate-400">
+            Pause or resume automated copying across all followed providers.
+          </p>
+        </div>
+        <span
+          className={
+            isPaused
+              ? "rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-sm font-medium text-amber-300"
+              : "rounded-full border border-emerald-400/40 bg-emerald-400/10 px-3 py-1 text-sm font-medium text-emerald-300"
+          }
+          role="status"
+        >
+          {isPaused ? "Paused" : "Active"}
+        </span>
+      </header>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={handleToggle}
+          className={
+            isPaused
+              ? "rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+              : "rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400"
+          }
+        >
+          {isPaused ? "Resume copy trading" : "Pause copy trading"}
+        </button>
+        <span className="text-sm text-slate-400">
+          {isPaused
+            ? "Automated copying is paused across all providers."
+            : "Automated copying is active across all providers."}
+        </span>
+      </div>
+      {confirming && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm pause copy trading"
+          className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 space-y-3"
+        >
+          <p className="text-sm text-amber-100">
+            Pausing stops new automated copies across all providers. It does
+            not close your open positions — existing positions remain open and
+            are unaffected.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={confirmPause}
+              className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              Confirm pause
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirming(false)}
+              className="rounded-xl border border-white/10 bg-slate-900/60 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-900"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function AppPage() {
   return (
     <AppShell>
       <div className="space-y-4">
+        <GlobalCopyTradingControl />
         <LiquidityManager />
         <SwapInterface />
         <CopyAllocationLimits />

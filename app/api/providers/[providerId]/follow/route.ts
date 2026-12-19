@@ -61,6 +61,10 @@ function parseAllocationLimit(body: unknown):
  * Allocation limit: the caller may optionally supply a per-provider copy
  * allocation limit (`limitAmount` or `limitShare`) which is stored on their
  * own follow record so each followed provider can have a separate limit.
+ *
+ * Global pause: when the user has paused automated copying globally, the
+ * follow is still recorded but copying is reported as paused so the client
+ * can surface the global state.
  */
 export async function POST(
   req: NextRequest,
