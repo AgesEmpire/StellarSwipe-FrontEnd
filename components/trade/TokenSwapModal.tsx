@@ -6,6 +6,7 @@ import { X, ArrowDown, ChevronDown, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QuoteContext, type QuoteContextData } from "@/components/trade/QuoteContext";
+import { SwapConfetti } from "@/components/trade/SwapConfetti";
 
 interface Token {
   symbol: string;
@@ -37,6 +38,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
   const [toToken, setToToken] = React.useState<Token>(TOKENS[1]);
   const [fromAmount, setFromAmount] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [showConfetti, setShowConfetti] = React.useState(false);
 
   const toAmount = fromAmount
     ? (parseFloat(fromAmount) * EXCHANGE_RATE).toFixed(6)
@@ -56,6 +58,10 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
     setIsSubmitting(true);
     await new Promise((r) => setTimeout(r, 1500));
     setIsSubmitting(false);
+    setShowConfetti(true);
+    // Let the confetti burst play briefly before the sheet closes.
+    await new Promise((r) => setTimeout(r, 900));
+    setShowConfetti(false);
     onOpenChange(false);
   }
 
@@ -64,6 +70,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
     if (!next) {
       setFromAmount("");
       setIsSubmitting(false);
+      setShowConfetti(false);
     }
     onOpenChange(next);
   }
@@ -81,7 +88,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
             "dialog-content",
             /* mobile: full-width bottom sheet */
             "fixed bottom-0 left-0 right-0 z-50",
-            "flex max-h-[90dvh] flex-col",
+            "relative flex max-h-[90dvh] flex-col",
             "rounded-t-2xl bg-background shadow-2xl outline-none",
             /* desktop: centred dialog */
             "sm:bottom-auto sm:left-1/2 sm:top-1/2",
@@ -90,6 +97,8 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
             "sm:max-h-[85vh] sm:rounded-2xl"
           )}
         >
+          <SwapConfetti active={showConfetti} />
+
           {/* Hidden description for screen readers */}
           <p id="trade-modal-desc" className="sr-only">
             Swap tokens on the Stellar network
@@ -241,10 +250,12 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
           <div className="border-t bg-background px-4 pb-safe pt-3 sm:px-6">
             <Button
               onClick={handleConfirm}
-              disabled={!canConfirm || isSubmitting}
+              disabled={!canConfirm || isSubmitting || showConfetti}
               className="h-12 w-full text-base font-semibold sm:h-11"
             >
-              {isSubmitting
+              {showConfetti
+                ? "Swap complete!"
+                : isSubmitting
                 ? "Confirming…"
                 : canConfirm
                 ? `Swap ${fromToken.symbol} → ${toToken.symbol}`
