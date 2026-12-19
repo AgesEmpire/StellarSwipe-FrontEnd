@@ -7,6 +7,7 @@ import { useWallet } from "@/hooks/useWallet";
 import { useTransactionStore } from "@/store/useTransactionStore";
 import { Button } from "@/components/ui/button";
 import { WalletDropdown } from "@/components/WalletDropdown";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { PageTransition } from "@/components/PageTransition";
 import { PortfolioSummaryCards } from "@/components/PortfolioSummaryCards";
 import { OnChainConfirmationStatus } from "@/components/OnChainConfirmationStatus";
@@ -206,6 +207,7 @@ export function AppShell({ children }: AppShellProps) {
             <p className="hidden text-sm font-mono text-foreground-muted sm:block">
               {publicKey?.slice(0, 8)}...{publicKey?.slice(-8)}
             </p>
+            <LanguageSwitcher />
             <PrivacyToggle size="sm" />
             <RestartWalkthroughButton />
             <WalletDropdown />
