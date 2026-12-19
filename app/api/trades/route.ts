@@ -41,6 +41,17 @@ type ActivityEntry = {
 };
 
 /**
+ * Existing open position for the asset a trade would add exposure to.
+ * `status: "unavailable"` means the position could not be determined and
+ * must NOT be treated as "no conflict" by the review UI.
+ */
+type ExistingPosition = {
+  asset: string;
+  amount: number | null;
+  status: "open" | "none" | "unavailable";
+};
+
+/**
  * OpenAPI description of this route, consumed by the docs generator so the
  * published contract stays aligned with the handler below.
  */
@@ -72,6 +83,15 @@ export const openapi = {
               feeKnown: { type: "boolean" },
               fee: { type: "number", nullable: true },
               unavailable: { type: "array", items: { type: "string" } },
+            },
+          },
+          existingPosition: {
+            type: "object",
+            required: ["asset", "amount", "status"],
+            properties: {
+              asset: { type: "string" },
+              amount: { type: "number", nullable: true },
+              status: { type: "string", enum: ["open", "none", "unavailable"] },
             },
           },
         },
@@ -106,6 +126,31 @@ function errorSchema() {
       message: { type: "string" },
     },
   };
+}
+
+/**
+ * Resolve the existing open position for the asset the trade would add
+ * exposure to. Returns `status: "unavailable"` when the position cannot be
+ * determined so callers never mistake a failed lookup for "no conflict".
+ */
+async function getExistingPosition(
+  publicKey: string,
+  asset: string
+): Promise<ExistingPosition> {
+  try {
+    const balances = await getAccountBalances(publicKey);
+    const match = balances.find((b) => {
+      if (asset === "native") return b.asset_type === "native";
+      const code = (b as { asset_code?: string }).asset_code;
+      return code === asset;
+    });
+    if (!match) return { asset, amount: 0, status: "none" };
+    const amount = parseFloat(match.balance ?? "0");
+    if (!Number.isFinite(amount)) return { asset, amount: null, status: "unavailable" };
+    return { asset, amount, status: amount > 0 ? "open" : "none" };
+  } catch {
+    return { asset, amount: null, status: "unavailable" };
+  }
 }
 
 /**
@@ -166,8 +211,15 @@ export async function POST(req: NextRequest) {
   const balanceRejection = checkAvailableBalance(order, availableBalance);
   if (balanceRejection) return rejectResponse(balanceRejection);
 
+  const asset = (order as { asset?: string }).asset ?? "native";
+  const existingPosition = await getExistingPosition(order.publicKey, asset);
+
   return NextResponse.json(
-    { ok: true, preview: buildBalancePreview(order, availableBalance) },
+    {
+      ok: true,
+      preview: buildBalancePreview(order, availableBalance),
+      existingPosition,
+    },
     { status: 200 }
   );
 }
@@ -229,77 +281,4 @@ export async function GET(req: NextRequest) {
     },
     { status: 200 }
   );
-}
-
-/** Minimal shape of a Horizon transaction record we rely on. */
-type HorizonTransaction = {
-  id?: string;
-  hash?: string;
-  created_at?: string;
-  paging_token?: string;
-  successful?: boolean;
-  operation_count?: number;
-};
-
-/**
- * Maps a Horizon transaction into an activity feed row. Horizon's transaction
- * list does not expose operation details inline, so the action is inferred
- * from the transaction and the row links out to Stellar Expert for full detail.
- */
-function toActivityEntry(tx: HorizonTransaction): ActivityEntry | null {
-  const hash = tx.hash ?? tx.id;
-  if (!hash) return null;
-
-  const action: ActivityEntry["action"] = "Swap";
-
-  return {
-    id: hash,
-    action,
-    tokenPair: "XLM / —",
-    amountIn: "—",
-    amountOut: "—",
-    timestamp: tx.created_at ?? new Date(0).toISOString(),
-    stellarExpertUrl: `${STELLAR_EXPERT_URL}/tx/${hash}`,
-  };
-}
-
-/**
- * Estimates before-and-after balances for the review step.
- * Uses the quoted amount and displayed fees; missing inputs are labeled.
- */
-function buildBalancePreview(
-  order: { side: "buy" | "sell"; amount: number; price?: number; fee?: number },
-  availableBalance: number
-) {
-  const fee = typeof order.fee === "number" && Number.isFinite(order.fee) ? order.fee : null;
-  const price = typeof order.price === "number" && Number.isFinite(order.price) ? order.price : null;
-  const amount = Number.isFinite(order.amount) ? order.amount : null;
-
-  const quoteComplete = amount !== null && price !== null;
-  const feeKnown = fee !== null;
-
-  const before = availableBalance;
-  let after: number | null = null;
-
-  if (quoteComplete) {
-    const notional = amount * price;
-    const feeAmount = feeKnown ? fee : 0;
-    after = order.side === "buy" ? before - notional - feeAmount : before + notional - feeAmount;
-  }
-
-  return {
-    asset: "native",
-    before,
-    after,
-    // Label unavailable inputs so the UI can render them as estimates.
-    estimated: !quoteComplete || !feeKnown,
-    quoteComplete,
-    feeKnown,
-    fee: feeKnown ? fee : null,
-    unavailable: after === null ? ["after"] : [],
-  };
-}
-
-function rejectResponse({ code, message, status }: TradeRejection) {
-  return NextResponse.json({ code, message }, { status });
 }
