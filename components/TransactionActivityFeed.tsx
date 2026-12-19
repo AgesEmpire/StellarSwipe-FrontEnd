@@ -51,7 +51,7 @@ import { PrivateValue } from "@/components/PrivateValue";
 import { JournalReminderChip } from "@/components/JournalReminderChip";
 import { JournalReminderDialog } from "@/components/JournalReminderDialog";
 import { JournalRevisionCompare } from "@/components/JournalRevisionCompare";
-import { downloadJournalExport } from "@/lib/journalExport";
+import { downloadJournalExport, downloadJournalExportCsv } from "@/lib/journalExport";
 
 const TYPE_OPTIONS = [
   { label: "All", value: "ALL" },
@@ -584,6 +584,41 @@ export function TransactionActivityFeed() {
     );
   }, [history, selectedIds]);
 
+  // Exports exactly the selected entries as CSV (issue #1205); mirrors the
+  // JSON export's empty-selection / blocked-download / failure handling.
+  const handleExportSelectedCsv = useCallback(() => {
+    const selected = history.filter((item) => selectedIds.includes(item.id));
+    const result = downloadJournalExportCsv(selected);
+    if (!result.ok) {
+      if (result.reason === "empty-selection") {
+        toast.error("Nothing selected to export", {
+          description: result.message,
+          duration: 4000,
+        });
+        return;
+      }
+      if (result.reason === "download-blocked") {
+        toast.error("Download blocked", {
+          description: `${result.message} Allow downloads for this site, then select the entries and export again.`,
+          duration: 6000,
+        });
+        return;
+      }
+      toast.error("Export failed", {
+        description: `${result.message} Try exporting again, or select fewer entries.`,
+        duration: 6000,
+      });
+      return;
+    }
+    toast.success(
+      `Exported ${result.count} ${result.count === 1 ? "entry" : "entries"}`,
+      {
+        description: `${result.filename} was saved to your downloads.`,
+        duration: 3000,
+      }
+    );
+  }, [history, selectedIds]);
+
   // Clears only the tag selection so type, status and sort stay as they are.
   const clearTagFilters = useCallback(() => setTagFilters([]), []);
 
@@ -1085,6 +1120,14 @@ export function TransactionActivityFeed() {
           >
             <Download size={12} aria-hidden="true" />
             Export selected (JSON)
+          </button>
+          <button
+            type="button"
+            onClick={handleExportSelectedCsv}
+            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-foreground transition hover:border-white/20 hover:bg-white/10"
+          >
+            <Download size={12} aria-hidden="true" />
+            Export selected (CSV)
           </button>
         </div>
       </div>
