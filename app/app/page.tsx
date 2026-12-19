@@ -174,6 +174,150 @@ function AssetActivityDrawer({
   );
 }
 
+type BalanceUnavailableReason = "missing" | "stale" | "uninterpretable";
+
+type AssetBalanceState =
+  | { status: "loading" }
+  | { status: "ready"; balance: number }
+  | { status: "unavailable"; reason: BalanceUnavailableReason; detail?: string };
+
+type PortfolioAsset = {
+  symbol: string;
+  name: string;
+};
+
+const PORTFOLIO_ASSETS: PortfolioAsset[] = [
+  { symbol: "ETH", name: "Ethereum" },
+  { symbol: "USDC", name: "USD Coin" },
+  { symbol: "WBTC", name: "Wrapped Bitcoin" },
+];
+
+const UNAVAILABLE_REASON_COPY: Record<BalanceUnavailableReason, string> = {
+  missing: "Balance data is missing for this asset.",
+  stale: "Balance data is stale and may be out of date.",
+  uninterpretable: "Balance data could not be interpreted.",
+};
+
+function parseBalanceResponse(data: unknown): AssetBalanceState {
+  if (data === null || data === undefined) {
+    return { status: "unavailable", reason: "missing" };
+  }
+  const record = data as Record<string, unknown>;
+  if (record.stale === true) {
+    return { status: "unavailable", reason: "stale" };
+  }
+  const raw = record.balance ?? record.amount;
+  if (raw === null || raw === undefined || raw === "") {
+    return { status: "unavailable", reason: "missing" };
+  }
+  const parsed = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return { status: "unavailable", reason: "uninterpretable" };
+  }
+  return { status: "ready", balance: parsed };
+}
+
+function PortfolioBalances() {
+  const [balances, setBalances] = useState<Record<string, AssetBalanceState>>(
+    () =>
+      PORTFOLIO_ASSETS.reduce<Record<string, AssetBalanceState>>((acc, asset) => {
+        acc[asset.symbol] = { status: "loading" };
+        return acc;
+      }, {})
+  );
+
+  const loadAsset = useCallback(async (symbol: string) => {
+    setBalances((prev) => ({ ...prev, [symbol]: { status: "loading" } }));
+    try {
+      const res = await fetch(`/api/balances?asset=${encodeURIComponent(symbol)}`);
+      if (!res.ok) {
+        setBalances((prev) => ({
+          ...prev,
+          [symbol]: {
+            status: "unavailable",
+            reason: "missing",
+            detail: `Request failed (${res.status})`,
+          },
+        }));
+        return;
+      }
+      const data = await res.json();
+      setBalances((prev) => ({ ...prev, [symbol]: parseBalanceResponse(data) }));
+    } catch (err: unknown) {
+      setBalances((prev) => ({
+        ...prev,
+        [symbol]: {
+          status: "unavailable",
+          reason: "missing",
+          detail: err instanceof Error ? err.message : "Failed to load balance",
+        },
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    PORTFOLIO_ASSETS.forEach((asset) => {
+      void loadAsset(asset.symbol);
+    });
+  }, [loadAsset]);
+
+  return (
+    <section
+      aria-label="Portfolio balances"
+      className="rounded-3xl border border-white/10 bg-slate-950/80 p-4 sm:p-6"
+    >
+      <h2 className="text-base font-semibold text-white">Portfolio</h2>
+      <ul className="mt-4 space-y-2">
+        {PORTFOLIO_ASSETS.map((asset) => {
+          const state = balances[asset.symbol] ?? { status: "loading" };
+          return (
+            <li
+              key={asset.symbol}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/60 p-3 text-sm text-slate-200"
+            >
+              <div>
+                <span className="font-medium text-white">{asset.symbol}</span>
+                <span className="ml-2 text-xs text-slate-400">{asset.name}</span>
+              </div>
+              <div className="flex items-center gap-3">
+                {state.status === "loading" && (
+                  <span role="status" className="text-slate-400">
+                    Loading…
+                  </span>
+                )}
+                {state.status === "ready" && (
+                  <span className="font-medium text-white">
+                    {state.balance === 0
+                      ? "0"
+                      : state.balance.toLocaleString(undefined, {
+                          maximumFractionDigits: 6,
+                        })}
+                  </span>
+                )}
+                {state.status === "unavailable" && (
+                  <div className="flex flex-wrap items-center gap-2 text-right">
+                    <span role="alert" className="text-amber-200">
+                      Unavailable: {UNAVAILABLE_REASON_COPY[state.reason]}
+                      {state.detail ? ` (${state.detail})` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void loadAsset(asset.symbol)}
+                      className="rounded-lg border border-white/20 px-2 py-1 text-xs text-slate-200 hover:bg-white/10"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export default function AppPage() {
   const [assetNetwork, setAssetNetwork] = useState<string | null>(null);
   const [walletNetwork, setWalletNetwork] = useState<string | null>(null);
@@ -245,6 +389,7 @@ export default function AppPage() {
           onWalletNetworkChange={setWalletNetwork}
           disabled={isMismatch && !dismissedMismatch}
         />
+        <PortfolioBalances />
         <Suspense fallback={<SignalFeedSkeleton />}>
           <SignalFeedServer />
         </Suspense>
