@@ -41,6 +41,20 @@ type ActivityEntry = {
 };
 
 /**
+ * Daily copy-trading budget state. `spentToday` is `null` when the committed
+ * spend could not be determined, so callers never render missing data as a
+ * zero balance.
+ */
+type DailyBudgetState = {
+  budget: number | null;
+  spentToday: number | null;
+  remaining: number | null;
+  resetsAt: string;
+  resetsInSeconds: number;
+  unavailable: boolean;
+};
+
+/**
  * OpenAPI description of this route, consumed by the docs generator so the
  * published contract stays aligned with the handler below.
  */
@@ -231,75 +245,79 @@ export async function GET(req: NextRequest) {
   );
 }
 
-/** Minimal shape of a Horizon transaction record we rely on. */
-type HorizonTransaction = {
-  id?: string;
-  hash?: string;
-  created_at?: string;
-  paging_token?: string;
-  successful?: boolean;
-  operation_count?: number;
-};
-
 /**
- * Maps a Horizon transaction into an activity feed row. Horizon's transaction
- * list does not expose operation details inline, so the action is inferred
- * from the transaction and the row links out to Stellar Expert for full detail.
+ * GET /api/trades/budget?publicKey=G...&budget=...
+ * Reports the amount committed to copied trades today against the user's
+ * configurable daily budget, plus the remaining amount and reset time.
+ * When the committed spend cannot be determined, `spentToday` and `remaining`
+ * are returned as `null` with `unavailable: true` rather than as zero.
  */
-function toActivityEntry(tx: HorizonTransaction): ActivityEntry | null {
-  const hash = tx.hash ?? tx.id;
-  if (!hash) return null;
-
-  const action: ActivityEntry["action"] = "Swap";
-
-  return {
-    id: hash,
-    action,
-    tokenPair: "XLM / —",
-    amountIn: "—",
-    amountOut: "—",
-    timestamp: tx.created_at ?? new Date(0).toISOString(),
-    stellarExpertUrl: `${STELLAR_EXPERT_URL}/tx/${hash}`,
-  };
-}
-
-/**
- * Estimates before-and-after balances for the review step.
- * Uses the quoted amount and displayed fees; missing inputs are labeled.
- */
-function buildBalancePreview(
-  order: { side: "buy" | "sell"; amount: number; price?: number; fee?: number },
-  availableBalance: number
-) {
-  const fee = typeof order.fee === "number" && Number.isFinite(order.fee) ? order.fee : null;
-  const price = typeof order.price === "number" && Number.isFinite(order.price) ? order.price : null;
-  const amount = Number.isFinite(order.amount) ? order.amount : null;
-
-  const quoteComplete = amount !== null && price !== null;
-  const feeKnown = fee !== null;
-
-  const before = availableBalance;
-  let after: number | null = null;
-
-  if (quoteComplete) {
-    const notional = amount * price;
-    const feeAmount = feeKnown ? fee : 0;
-    after = order.side === "buy" ? before - notional - feeAmount : before + notional - feeAmount;
+export async function GET_BUDGET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const publicKey = searchParams.get("publicKey")?.trim();
+  if (!publicKey) {
+    return NextResponse.json(
+      { code: TRADE_ERROR_CODES.INVALID_REQUEST, message: "Missing publicKey." },
+      { status: 400 }
+    );
   }
 
-  return {
-    asset: "native",
-    before,
-    after,
-    // Label unavailable inputs so the UI can render them as estimates.
-    estimated: !quoteComplete || !feeKnown,
-    quoteComplete,
-    feeKnown,
-    fee: feeKnown ? fee : null,
-    unavailable: after === null ? ["after"] : [],
-  };
-}
+  const rawBudget = searchParams.get("budget");
+  let budget: number | null = null;
+  if (rawBudget !== null && rawBudget.trim() !== "") {
+    const parsedBudget = Number(rawBudget);
+    if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+      return NextResponse.json(
+        { code: TRADE_ERROR_CODES.INVALID_REQUEST, message: "Invalid daily budget." },
+        { status: 400 }
+      );
+    }
+    budget = parsedBudget;
+  }
 
-function rejectResponse({ code, message, status }: TradeRejection) {
-  return NextResponse.json({ code, message }, { status });
+  const now = new Date();
+  const resetsAt = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0)
+  );
+  const resetsInSeconds = Math.max(0, Math.floor((resetsAt.getTime() - now.getTime()) / 1000));
+
+  let spentToday: number | null = null;
+  try {
+    const url = new URL(`${HORIZON_URL}/accounts/${encodeURIComponent(publicKey)}/transactions`);
+    url.searchParams.set("order", "desc");
+    url.searchParams.set("limit", String(MAX_LIMIT));
+    const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error(`Horizon responded ${res.status}`);
+    const payload = (await res.json()) as { _embedded?: { records?: unknown[] } };
+    const records = Array.isArray(payload._embedded?.records) ? payload._embedded!.records! : [];
+    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    let total = 0;
+    for (const record of records) {
+      const tx = record as HorizonTransaction;
+      const createdAt = tx.created_at ? Date.parse(tx.created_at) : NaN;
+      if (!Number.isFinite(createdAt) || createdAt < dayStart) continue;
+      const entry = toActivityEntry(tx);
+      if (!entry) continue;
+      const amount = parseFloat(entry.amountIn);
+      if (Number.isFinite(amount)) total += amount;
+    }
+    spentToday = total;
+  } catch {
+    spentToday = null;
+  }
+
+  const unavailable = spentToday === null;
+  const remaining =
+    unavailable || budget === null ? null : Math.max(0, budget - spentToday!);
+
+  const state: DailyBudgetState = {
+    budget,
+    spentToday,
+    remaining,
+    resetsAt: resetsAt.toISOString(),
+    resetsInSeconds,
+    unavailable,
+  };
+
+  return NextResponse.json(state, { status: 200 });
 }
