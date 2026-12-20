@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { Loader2, Search } from "lucide-react";
 import { useAutocomplete } from "@/hooks/useAutocomplete";
+import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
 
 interface AutocompleteFieldProps<T> {
@@ -81,7 +82,7 @@ export function AutocompleteField<T>({
           aria-hidden="true"
           className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
         />
-        <input
+        <Input
           id={inputId}
           role="combobox"
           aria-expanded={showList}
@@ -100,7 +101,7 @@ export function AutocompleteField<T>({
           onFocus={() => setIsOpen(true)}
           onBlur={() => setTimeout(() => setIsOpen(false), 100)}
           onKeyDown={handleKeyDown}
-          className="min-h-11 w-full min-w-0 rounded-xl border border-white/10 bg-slate-950 py-2 pl-9 pr-9 text-sm text-white outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="pl-9 pr-9"
         />
         {status === "loading" && (
           <Loader2

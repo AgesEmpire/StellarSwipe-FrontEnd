@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import { Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface TokenArtworkProps {
@@ -93,20 +94,137 @@ export function TokenArtwork({
         />
       )}
 
-      {/* Letter fallback on error / missing src */}
+      {/* Identicon fallback on error / missing src */}
       {status === "error" && (
         <span
-          className="flex h-full w-full items-center justify-center rounded-full font-semibold text-white select-none"
-          style={{
-            background: bgColor,
-            fontSize: Math.max(size * 0.42, 9),
-          }}
+          className="relative flex h-full w-full items-center justify-center rounded-full select-none"
+          style={{ background: bgColor }}
           aria-hidden={isDecorative || undefined}
         >
-          {letter}
+          <Identicon seed={symbol || "?"} size={size} />
+          {/* Keep the letter as a subtle center mark for quick recognition */}
+          <span
+            className="pointer-events-none absolute font-semibold text-white/90 drop-shadow-sm"
+            style={{ fontSize: Math.max(size * 0.32, 8) }}
+          >
+            {letter}
+          </span>
         </span>
       )}
     </span>
+  );
+}
+
+/**
+ * Deterministic geometric identicon rendered as inline SVG — a 5x5 grid
+ * mirrored left/right (classic GitHub-style identicon), seeded from the
+ * token symbol so the same token always produces the same pattern.
+ */
+function Identicon({ seed, size }: { seed: string; size: number }) {
+  const hash = hashString(seed);
+  const cols = 5;
+  const rows = 5;
+  const half = Math.ceil(cols / 2);
+  const cell = size / cols;
+  const hue = ((hash % 360) + 360) % 360;
+  const fill = `hsl(${hue}, 65%, 72%)`;
+  const cells: { x: number; y: number }[] = [];
+
+  let bits = hash;
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < half; x++) {
+      bits = (bits * 1103515245 + 12345) & 0x7fffffff;
+      const on = bits % 2 === 0;
+      if (!on) continue;
+      cells.push({ x, y });
+      const mirroredX = cols - 1 - x;
+      if (mirroredX !== x) cells.push({ x: mirroredX, y });
+    }
+  }
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      className="absolute inset-0"
+      role="presentation"
+    >
+      <rect width={size} height={size} fill="transparent" />
+      {cells.map((c, i) => (
+        <rect
+          key={i}
+          x={c.x * cell}
+          y={c.y * cell}
+          width={cell}
+          height={cell}
+          fill={fill}
+          opacity={0.9}
+        />
+      ))}
+    </svg>
+  );
+}
+
+function hashString(value: string): number {
+  let hash = 0;
+  for (let i = 0; i < value.length; i++) {
+    hash = value.charCodeAt(i) + ((hash << 5) - hash);
+    hash |= 0;
+  }
+  return hash;
+}
+
+interface FavoriteStarButtonProps {
+  /** Whether the pair is currently in the watchlist. */
+  isFavorite: boolean;
+  /** Called when the user toggles the favorite state. */
+  onToggle: () => void;
+  /** Accessible name of the pair, e.g. "XLM/USDC". */
+  pairLabel: string;
+  /** Additional classes forwarded to the button. */
+  className?: string;
+}
+
+/**
+ * FavoriteStarButton — accessible star toggle for token pair rows and the
+ * swap card header. Exposes `aria-pressed` so assistive tech can announce
+ * the current watchlist state.
+ */
+export function FavoriteStarButton({
+  isFavorite,
+  onToggle,
+  pairLabel,
+  className,
+}: FavoriteStarButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        onToggle();
+      }}
+      aria-pressed={isFavorite}
+      aria-label={
+        isFavorite
+          ? `Remove ${pairLabel} from watchlist`
+          : `Add ${pairLabel} to watchlist`
+      }
+      title={isFavorite ? "Remove from watchlist" : "Add to watchlist"}
+      className={cn(
+        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
+        "hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        isFavorite ? "text-amber-400" : "text-muted-foreground",
+        className
+      )}
+    >
+      <Star
+        className="h-4 w-4"
+        fill={isFavorite ? "currentColor" : "none"}
+        aria-hidden="true"
+      />
+    </button>
   );
 }
 

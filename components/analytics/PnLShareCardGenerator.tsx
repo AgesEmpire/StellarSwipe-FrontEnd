@@ -244,6 +244,7 @@ export function PnLShareCardGenerator() {
         {previewUrl ? (
           <img
             src={previewUrl}
+            loading="lazy"
             alt="Preview of generated P&L share card"
             className="h-auto w-full"
           />

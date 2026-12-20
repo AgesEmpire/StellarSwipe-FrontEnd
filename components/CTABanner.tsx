@@ -4,6 +4,7 @@ import { Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useWallet } from "@/hooks/useWallet";
 import { useState } from "react";
+import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   fadeInVariants,
@@ -46,16 +47,38 @@ export function CTABanner() {
         Connect your Freighter wallet to access live signals, follow top
         providers, and execute trades in one swipe.
       </p>
-      <Button
-        size="lg"
-        disabled={loading}
-        onClick={handleConnect}
-        className="mt-6 bg-white text-blue-700 hover:bg-sky-50 font-semibold min-h-[48px] px-8 disabled:opacity-60"
-        aria-label="Connect your Freighter wallet"
-      >
-        <Wallet size={18} aria-hidden />
-        {loading ? "Connecting…" : "Connect Wallet"}
-      </Button>
+      <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
+        <Button
+          size="lg"
+          disabled={loading}
+          onClick={handleConnect}
+          className="bg-white text-blue-700 hover:bg-sky-50 font-semibold min-h-[48px] px-8 disabled:opacity-60"
+          aria-label="Connect your Freighter wallet"
+        >
+          <Wallet size={18} aria-hidden />
+          {loading ? "Connecting…" : "Connect Wallet"}
+        </Button>
+        <Button
+          asChild
+          size="lg"
+          variant="outline"
+          className="border-white/70 bg-transparent text-white hover:bg-white/10 hover:text-white font-semibold min-h-[48px] px-8"
+        >
+          <Link href="/signup" aria-label="Sign up for a new account">
+            Sign Up
+          </Link>
+        </Button>
+        <Button
+          asChild
+          size="lg"
+          variant="ghost"
+          className="text-sky-100 hover:bg-white/10 hover:text-white font-semibold min-h-[48px] px-8"
+        >
+          <Link href="/login" aria-label="Log in to your account">
+            Log In
+          </Link>
+        </Button>
+      </div>
     </motion.section>
   );
 }

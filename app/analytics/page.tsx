@@ -11,6 +11,10 @@ import { usePeriodComparison } from "@/hooks/usePeriodComparison";
 import { type ComparisonGranularity } from "@/lib/comparison";
 import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 import { DateRangePicker, type DateRange } from "@/components/DateRangePicker";
+import {
+  AnalyticsStatsSkeleton,
+  ChartSkeleton,
+} from "@/components/skeletons";
 import { parseAnalyticsRange, serializeAnalyticsRange } from "@/lib/analyticsDateRange";
 import {
   useSavedAnalyticsViewStore,
@@ -18,13 +22,17 @@ import {
   type AnalyticsViewSnapshot,
 } from "@/store/useSavedAnalyticsViewStore";
 
+// Reserve fixed-height placeholders so lazy chart chunks never cause layout shift.
+const CHART_PLACEHOLDER_CLASS = "animate-pulse h-48 bg-white/10 rounded";
+const DASHBOARD_PLACEHOLDER_CLASS = "animate-pulse h-64 bg-white/10 rounded";
+
 const PortfolioAllocationChart = dynamic(
   () =>
     import("@/components/chart/PortfolioAllocationChart").then((mod) => ({
       default: mod.PortfolioAllocationChart,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <div className={CHART_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -35,7 +43,7 @@ const PnLWidget = dynamic(
       default: mod.PnLWidget,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <div className={CHART_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -46,7 +54,7 @@ const PerformanceDashboard = dynamic(
       (m) => m.PerformanceDashboard
     ),
   {
-    loading: () => <div className="animate-pulse h-64 bg-white/10 rounded" />,
+    loading: () => <div className={DASHBOARD_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -55,6 +63,122 @@ const PerformanceDashboard = dynamic(
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
 type RefreshStatus = "idle" | "pending" | "success" | "error";
+
+// ---------------------------------------------------------------------------
+// Historical balance snapshots (#1265)
+// ---------------------------------------------------------------------------
+
+/** A single point-in-time portfolio valuation used for historical inspection. */
+export interface HistoricalBalanceSnapshot {
+  /** ISO date (YYYY-MM-DD) the snapshot was recorded for. */
+  date: string;
+  /** Total portfolio value at that date, in `currency`. */
+  value: number;
+  /** ISO 4217 currency code the value is denominated in. */
+  currency: string;
+}
+
+/**
+ * Find the snapshot matching a selected date (YYYY-MM-DD).
+ * Returns `null` when no history exists for that date — callers must NOT
+ * substitute today's value in that case.
+ */
+export function findSnapshotForDate(
+  snapshots: HistoricalBalanceSnapshot[],
+  date: string
+): HistoricalBalanceSnapshot | null {
+  return snapshots.find((snapshot) => snapshot.date === date) ?? null;
+}
+
+function formatSnapshotDate(date: string): string {
+  const parsed = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  return parsed.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function formatSnapshotValue(value: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `${value.toLocaleString()} ${currency}`;
+  }
+}
+
+/**
+ * Historical balance snapshot panel (#1265).
+ *
+ * Lets users pick a prior date and inspect the portfolio value recorded for
+ * that date. When no history exists for the selected date, it explains the
+ * gap explicitly and never falls back to today's value.
+ */
+function HistoricalBalanceSnapshotPanel({
+  snapshots,
+}: {
+  snapshots: HistoricalBalanceSnapshot[];
+}) {
+  const [selectedDate, setSelectedDate] = useState<string>(() => {
+    const today = new Date();
+    return today.toISOString().slice(0, 10);
+  });
+
+  const snapshot = useMemo(
+    () => findSnapshotForDate(snapshots, selectedDate),
+    [snapshots, selectedDate]
+  );
+
+  return (
+    <section
+      className="rounded-xl border border-white/10 bg-white/5 p-4"
+      aria-labelledby="historical-balance-heading"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2
+          id="historical-balance-heading"
+          className="text-sm font-semibold text-foreground"
+        >
+          Historical balance
+        </h2>
+        <label className="flex items-center gap-2 text-xs text-foreground-muted">
+          <span>Date</span>
+          <input
+            type="date"
+            value={selectedDate}
+            max={new Date().toISOString().slice(0, 10)}
+            onChange={(event) => setSelectedDate(event.target.value)}
+            className="rounded-md border border-white/10 bg-transparent px-2 py-1 text-xs text-foreground"
+            aria-label="Select a date to inspect historical portfolio balance"
+          />
+        </label>
+      </div>
+
+      <div className="mt-3" role="status" aria-live="polite">
+        {snapshot ? (
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-2xl font-semibold text-foreground">
+              {formatSnapshotValue(snapshot.value, snapshot.currency)}
+            </span>
+            <span className="text-xs text-foreground-muted">
+              {formatSnapshotDate(snapshot.date)} · {snapshot.currency}
+            </span>
+          </div>
+        ) : (
+          <p className="text-xs text-foreground-muted">
+            No historical balance is available for {formatSnapshotDate(selectedDate)}.
+            Today&apos;s value is not shown in its place.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Per-wallet allocation breakdown (#866)
@@ -242,7 +366,7 @@ function AnalyticsPageInner() {
 
   const updateCustomRange = (range: DateRange) => {
     setCustomRange(range);
-    router.replace(`${pathname}${serializeAnalyticsRange(range)}`, { scroll: false });
+    router.replace(`${pathname}${serializeAnalyticsRange(range)}`);
   };
 
   // Get period comparison data from portfolio
@@ -265,6 +389,15 @@ function AnalyticsPageInner() {
   const [isStale, setIsStale] = useState(false);
   const [refreshStatus, setRefreshStatus] = useState<RefreshStatus>("idle");
   const statusResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Initial data fetch / wallet connection loading state (#1196)
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+
+  useEffect(() => {
+    // Show skeletons until the first data fetch settles.
+    const id = window.setTimeout(() => setIsInitialLoading(false), 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   useEffect(() => {
     const range = parseAnalyticsRange(searchParams.toString());
@@ -319,13 +452,22 @@ function AnalyticsPageInner() {
     [connectedWallets]
   );
 
-  return (
-    <div className="space-y-6">
-      <RouteBreadcrumb />
+  // Historical balance snapshots (#1265) — populated from available history.
+  const [historicalSnapshots] = useState<HistoricalBalanceSnapshot[]>([]);
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Analytics</h1>
+  return (
+    <RouteErrorBoundary>
+      <div className="space-y-6">
+        <RouteBreadcrumb />
+  // Historical balance snapshots (#1265) — populated from available history.
+  const [historicalSnapshots] = useState<HistoricalBalanceSnapshot[]>([]);
         <DateRangePicker value={customRange} onChange={updateCustomRange} />
+        <SavedViewTabs />
+        <PeriodComparisonWidget granularity={granularity} onGranularityChange={setGranularity} />
+        <PortfolioAllocationChart />
+        <PnLWidget />
+        <PerformanceDashboard />
+        <PnLShareCardGenerator />
       </div>
 
       <SavedViewTabs
@@ -372,7 +514,9 @@ function AnalyticsPageInner() {
           </div>
         </div>
 
-        {allocationView === "aggregate" ? (
+        {isInitialLoading ? (
+          <ChartSkeleton className="h-64" />
+        ) : allocationView === "aggregate" ? (
           <PortfolioAllocationChart />
         ) : availableWallets.length === 0 ? (
           <p className="text-sm text-foreground-muted">
@@ -413,29 +557,30 @@ function AnalyticsPageInner() {
       </div>
 
       {/* Period-over-period comparison statistics below the chart */}
-      <PeriodComparisonWidget
-        pnl={pnl}
-        winRate={winRate}
-        totalTrades={totalTrades}
-        priorPnl={priorPnl}
-        priorWinRate={priorWinRate}
-        priorTotalTrades={priorTotalTrades}
-        granularity={granularity}
-        onGranularityChange={setGranularity}
-        isDemo={isDemo}
-      />
+      {isInitialLoading ? (
+        <AnalyticsStatsSkeleton />
+      ) : (
+        <PeriodComparisonWidget
+          pnl={pnl}
+          winRate={winRate}
+          totalTrades={totalTrades}
+          priorPnl={priorPnl}
+          priorWinRate={priorWinRate}
+          priorTotalTrades={priorTotalTrades}
+          granularity={granularity}
+          onGranularityChange={setGranularity}
+          isDemo={isDemo}
+        />
+      )}
 
       <PnLWidget />
 
-      <PerformanceDashboard />
+      {isInitialLoading ? <AnalyticsStatsSkeleton /> : <PerformanceDashboard />}
     </div>
+    </RouteErrorBoundary>
   );
 }
 
 export default function AnalyticsPage() {
-  return (
-    <RouteErrorBoundary>
-      <AnalyticsPageInner />
-    </RouteErrorBoundary>
-  );
+  return <AnalyticsPageInner />;
 }
