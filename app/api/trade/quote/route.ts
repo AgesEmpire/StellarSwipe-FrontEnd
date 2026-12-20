@@ -27,6 +27,12 @@ const ASSET_DECIMALS = 7;
 const FIAT_DECIMALS = 2;
 const MIN_AMOUNT = 0.0000001;
 
+// Per-trade maximum amount (in fiat/USDC) for automated copies. A source
+// trade whose value exceeds this cap is flagged so the review step can mark
+// it clearly instead of silently copying an oversized trade.
+const DEFAULT_MAX_TRADE_AMOUNT = 1000;
+const MAX_TRADE_AMOUNT_LIMIT = 1_000_000;
+
 // Reference price of each asset in USDC. Missing entry => market unavailable.
 const REFERENCE_PRICES: Partial<Record<(typeof SUPPORTED_ASSETS)[number], number>> = {
   XLM: 0.12,
@@ -37,6 +43,7 @@ const REFERENCE_PRICES: Partial<Record<(typeof SUPPORTED_ASSETS)[number], number
 const STELLAR_ADDRESS = /^G[A-Z2-7]{55}$/;
 
 const amountPattern = new RegExp(`^\\d+(\\.\\d{1,${ASSET_DECIMALS}})?$`);
+const percentPattern = /^\d+(\.\d{1,2})?$/;
 
 const quoteRequestSchema = z.object({
   asset: z.enum(SUPPORTED_ASSETS),
@@ -48,6 +55,14 @@ const quoteRequestSchema = z.object({
     .trim()
     .regex(amountPattern, `Amount must be a positive number with up to ${ASSET_DECIMALS} decimals`)
     .refine((v) => Number(v) >= MIN_AMOUNT, `Amount must be at least ${MIN_AMOUNT}`),
+  // Optional percentage-of-holding entry. When supplied, the amount is derived
+  // from the selected asset holding instead of being typed directly.
+  percent: z
+    .string()
+    .trim()
+    .regex(percentPattern, "Percentage must be a number with up to 2 decimals")
+    .refine((v) => Number(v) > 0 && Number(v) <= 100, "Percentage must be between 0 and 100")
+    .optional(),
   wallet: z.string().trim().regex(STELLAR_ADDRESS, "Wallet must be a valid Stellar address"),
   network: z.enum(SUPPORTED_NETWORKS),
   // Optional current balances so the review step can preview post-trade
@@ -57,6 +72,14 @@ const quoteRequestSchema = z.object({
       asset: z.string().trim().regex(amountPattern).optional(),
       fiat: z.string().trim().regex(amountPattern).optional(),
     })
+    .optional(),
+  // Optional per-trade cap (fiat/USDC) configured in settings. When omitted
+  // the default cap applies. Must be a positive number within sensible bounds.
+  maxTradeAmount: z
+    .number()
+    .finite()
+    .gt(0, "Maximum trade amount must be greater than 0")
+    .lte(MAX_TRADE_AMOUNT_LIMIT, `Maximum trade amount must be at most ${MAX_TRADE_AMOUNT_LIMIT}`)
     .optional(),
 });
 
@@ -70,6 +93,8 @@ type Quote = z.infer<typeof quoteRequestSchema> & {
   slippageBps: number;
   quotedAt: number;
   expiresAt: number;
+  maxTradeAmount: number;
+  exceedsMaxTradeAmount: boolean;
 };
 
 const quotes = new Map<string, Quote>();
@@ -92,6 +117,29 @@ export async function POST(req: NextRequest) {
   }
 
   const request = parsed.data;
+
+  // The connected wallet network must match the network the selected asset
+  // lives on. Block submission and surface both networks so the client can
+  // offer a switch-network or cancel action without losing the form.
+  const walletNetwork = req.headers.get("x-wallet-network")?.trim();
+  if (walletNetwork && walletNetwork !== request.network) {
+    return NextResponse.json(
+      {
+        error: `Asset ${request.asset} is on ${request.network}, but your wallet is connected to ${walletNetwork}`,
+        status: "network-mismatch",
+        assetNetwork: request.network,
+        walletNetwork,
+        actions: ["switch-network", "cancel"],
+        // Preserve the entered form so the client can retry after switching.
+        amount: request.amount,
+        inputMode: request.inputMode,
+        asset: request.asset,
+        direction: request.direction,
+      },
+      { status: 409 }
+    );
+  }
+
   const price = REFERENCE_PRICES[request.asset];
 
   if (price === undefined) {
@@ -101,13 +149,53 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const entered = Number(request.amount);
+  // Percentage-of-holding entry: derive the asset amount from the selected
+  // holding balance, respecting asset precision and rejecting insufficient
+  // funds before a quote is issued.
+  let entered = Number(request.amount);
+  if (request.percent !== undefined) {
+    const holding = request.balances?.asset !== undefined ? Number(request.balances.asset) : null;
+    if (holding === null) {
+      return NextResponse.json(
+        {
+          error: "Invalid trade request",
+          issues: [
+            {
+              path: "percent",
+              message: "A holding balance is required to size a trade by percentage",
+            },
+          ],
+        },
+        { status: 400 }
+      );
+    }
+    const derived = roundTo((holding * Number(request.percent)) / 100, ASSET_DECIMALS);
+    if (derived > holding) {
+      return NextResponse.json(
+        {
+          error: "Invalid trade request",
+          issues: [{ path: "percent", message: "Insufficient funds for the selected percentage" }],
+        },
+        { status: 400 }
+      );
+    }
+    entered = derived;
+  }
+
   // Derive the counterpart amount from the current quote so both fields stay
   // synchronized. Fiat is rounded to 2 decimals; asset keeps stroop precision.
   const assetAmount =
-    request.inputMode === "asset" ? entered : roundTo(entered / price, ASSET_DECIMALS);
+    request.percent !== undefined
+      ? entered
+      : request.inputMode === "asset"
+        ? entered
+        : roundTo(entered / price, ASSET_DECIMALS);
   const fiatAmount =
-    request.inputMode === "fiat" ? entered : roundTo(entered * price, FIAT_DECIMALS);
+    request.percent !== undefined
+      ? roundTo(entered * price, FIAT_DECIMALS)
+      : request.inputMode === "fiat"
+        ? entered
+        : roundTo(entered * price, FIAT_DECIMALS);
 
   if (assetAmount < MIN_AMOUNT || fiatAmount < MIN_AMOUNT) {
     return NextResponse.json(
@@ -120,6 +208,8 @@ export async function POST(req: NextRequest) {
   }
 
   const total = assetAmount * price;
+  const maxTradeAmount = request.maxTradeAmount ?? DEFAULT_MAX_TRADE_AMOUNT;
+  const exceedsMaxTradeAmount = total > maxTradeAmount;
   const now = Date.now();
   const quote: Quote = {
     ...request,
@@ -132,6 +222,8 @@ export async function POST(req: NextRequest) {
     slippageBps: SLIPPAGE_BPS,
     quotedAt: now,
     expiresAt: now + QUOTE_TTL_MS,
+    maxTradeAmount,
+    exceedsMaxTradeAmount,
   };
   quotes.set(quote.quoteId, quote);
 
@@ -237,6 +329,43 @@ function estimateBalances(quote: Quote) {
   };
 }
 
+/**
+ * Describe the decimal precision supported for the selected asset and the
+ * rounding that will be applied to the derived counterpart amount, so the
+ * client can disclose it before the user confirms the trade.
+ */
+function describePrecision(quote: Quote) {
+  const entered = Number(quote.amount);
+  const enteredDecimals = countDecimals(quote.amount);
+  const derivedDecimals = quote.inputMode === "asset" ? FIAT_DECIMALS : ASSET_DECIMALS;
+  const derivedAmount = quote.inputMode === "asset" ? quote.fiatAmount : quote.assetAmount;
+  const derivedSymbol = quote.inputMode === "asset" ? "USDC" : quote.asset;
+  const exactDerived = quote.inputMode === "asset" ? entered * quote.price : entered / quote.price;
+  const rounded = roundTo(exactDerived, derivedDecimals);
+  const wasRounded = Math.abs(exactDerived - rounded) > 1e-12;
+
+  return {
+    asset: quote.asset,
+    assetDecimals: ASSET_DECIMALS,
+    fiatDecimals: FIAT_DECIMALS,
+    enteredDecimals,
+    derived: {
+      symbol: derivedSymbol,
+      decimals: derivedDecimals,
+      amount: derivedAmount,
+      rounded: wasRounded,
+      note: wasRounded
+        ? `${derivedSymbol} amount rounded to ${derivedDecimals} decimal places`
+        : null,
+    },
+  };
+}
+
+function countDecimals(value: string): number {
+  const dot = value.indexOf(".");
+  return dot === -1 ? 0 : value.length - dot - 1;
+}
+
 function toResponse(quote: Quote) {
   return {
     quoteId: quote.quoteId,
@@ -244,6 +373,9 @@ function toResponse(quote: Quote) {
     direction: quote.direction,
     inputMode: quote.inputMode,
     amount: quote.amount,
+    network: quote.network,
+    wallet: quote.wallet,
+    percent: quote.percent,
     price: quote.price,
     assetAmount: quote.assetAmount,
     fiatAmount: quote.fiatAmount,
@@ -252,6 +384,9 @@ function toResponse(quote: Quote) {
     slippageBps: quote.slippageBps,
     quotedAt: quote.quotedAt,
     expiresAt: quote.expiresAt,
+    precision: describePrecision(quote),
+    maxTradeAmount: quote.maxTradeAmount,
+    exceedsMaxTradeAmount: quote.exceedsMaxTradeAmount,
     balances: estimateBalances(quote),
   };
 }
