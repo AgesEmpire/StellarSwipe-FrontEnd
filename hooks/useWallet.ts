@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useToast } from '@/hooks/useToast';
 
 export type WalletType = 'freighter' | 'albedo';
 
@@ -10,6 +11,8 @@ export interface WalletState {
   walletType: WalletType | null;
   error: string | null;
   connecting: boolean;
+  /** True until the persisted wallet has been read on the client. */
+  hydrated: boolean;
 }
 
 const STORAGE_KEY = 'stellarswipe.wallet';
@@ -91,12 +94,14 @@ async function connectAlbedo(): Promise<string> {
 }
 
 export function useWallet() {
+  const toast = useToast();
   const [state, setState] = useState<WalletState>({
     connected: false,
     publicKey: null,
     walletType: null,
     error: null,
     connecting: false,
+    hydrated: false,
   });
 
   useEffect(() => {
@@ -108,7 +113,10 @@ export function useWallet() {
         walletType: persisted.walletType,
         error: null,
         connecting: false,
+        hydrated: true,
       });
+    } else {
+      setState((prev) => ({ ...prev, hydrated: true }));
     }
   }, []);
 
@@ -123,7 +131,9 @@ export function useWallet() {
         walletType,
         error: null,
         connecting: false,
+        hydrated: true,
       });
+      toast.success(`Wallet connected: ${truncateKey(publicKey)}`);
       return publicKey;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to connect wallet.';
@@ -133,10 +143,12 @@ export function useWallet() {
         walletType: null,
         error: message,
         connecting: false,
+        hydrated: true,
       });
+      toast.error(message);
       return null;
     }
-  }, []);
+  }, [toast]);
 
   const disconnect = useCallback(() => {
     writePersisted(null);
@@ -146,8 +158,10 @@ export function useWallet() {
       walletType: null,
       error: null,
       connecting: false,
+      hydrated: true,
     });
-  }, []);
+    toast.info('Wallet disconnected.');
+  }, [toast]);
 
   const clearError = useCallback(() => {
     setState((prev) => ({ ...prev, error: null }));
@@ -156,6 +170,10 @@ export function useWallet() {
   return {
     ...state,
     truncatedPublicKey: state.publicKey ? truncateKey(state.publicKey) : null,
+    /** True while a wallet connection request is in flight (use to show skeletons). */
+    isConnecting: state.connecting,
+    /** True once persisted wallet state has been read on the client. */
+    isHydrated: state.hydrated,
     connect,
     disconnect,
     clearError,

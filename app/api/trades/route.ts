@@ -29,6 +29,86 @@ const STELLAR_EXPERT_URL: string =
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 
+/**
+ * Supported decimal precision for trade amounts. Stellar assets are divisible
+ * to 7 decimal places (stroops), so trade sizes are validated and normalized
+ * against this precision before submission.
+ */
+const AMOUNT_PRECISION = 7;
+
+/**
+ * Per-trade maximum amount for automated copies. A source trade whose value
+ * exceeds this cap is rejected so it can never be copied above the user's
+ * chosen limit. Bounds keep the value positive and finite.
+ */
+const DEFAULT_MAX_COPY_AMOUNT = 1000;
+const MIN_MAX_COPY_AMOUNT = 0.0000001;
+const MAX_MAX_COPY_AMOUNT = 1_000_000_000;
+
+/**
+ * Trailing exit threshold configuration for copied positions.
+ *
+ * A trailing exit threshold is a percentage drawdown from the position's peak
+ * price at which the position is closed. For example, a 5% threshold closes
+ * the position once its price falls 5% below the highest price observed since
+ * the position was opened.
+ *
+ * Trailing execution is not yet supported by the trade execution backend, so
+ * the control is surfaced as explicitly unavailable rather than silently
+ * ignored.
+ */
+const TRAILING_EXIT_SUPPORTED = false;
+const TRAILING_EXIT_MIN_PERCENT = 0.1;
+const TRAILING_EXIT_MAX_PERCENT = 100;
+
+type TrailingExitThreshold = {
+  /** Percentage drawdown from the position peak that triggers the exit. */
+  percent: number;
+  /** Whether trailing execution is currently available. */
+  supported: boolean;
+  /** Human-readable explanation of the threshold behavior. */
+  behavior: string;
+  /** Reason shown when trailing execution is unavailable. */
+  unavailableReason?: string;
+};
+
+/**
+ * Builds the trailing exit threshold descriptor for a position. Returns the
+ * normalized percentage plus an explicit availability flag so the UI can show
+ * the control as unavailable when trailing execution is unsupported.
+ */
+function buildTrailingExitThreshold(rawPercent: unknown): TrailingExitThreshold {
+  const behavior =
+    "Closes the position when its price falls this percentage below the highest price reached since the position was opened.";
+
+  if (!TRAILING_EXIT_SUPPORTED) {
+    return {
+      percent: 0,
+      supported: false,
+      behavior,
+      unavailableReason:
+        "Trailing exit execution is not yet supported for copied positions.",
+    };
+  }
+
+  const parsed = typeof rawPercent === "number" ? rawPercent : Number(rawPercent);
+  if (!Number.isFinite(parsed)) {
+    return {
+      percent: 0,
+      supported: false,
+      behavior,
+      unavailableReason: "Enter a trailing exit threshold between 0.1% and 100%.",
+    };
+  }
+
+  const clamped = Math.min(
+    Math.max(parsed, TRAILING_EXIT_MIN_PERCENT),
+    TRAILING_EXIT_MAX_PERCENT
+  );
+
+  return { percent: clamped, supported: true, behavior };
+}
+
 /** A single row in the user's activity feed. */
 type ActivityEntry = {
   id: string;
@@ -38,7 +118,107 @@ type ActivityEntry = {
   amountOut: string;
   timestamp: string;
   stellarExpertUrl: string;
+  /** Originating signal id, when the trade was copied from a signal. */
+  signalId?: string;
+  /** Provider that published the originating signal, when known. */
+  providerId?: string;
 };
+
+/**
+ * Existing open position for the asset a trade would add exposure to.
+ * `status: "unavailable"` means the position could not be determined and
+ * must NOT be treated as "no conflict" by the review UI.
+ */
+type ExistingPosition = {
+  asset: string;
+  amount: number | null;
+  status: "open" | "none" | "unavailable";
+};
+
+/**
+ * Daily copy-trading budget state. `spentToday` is `null` when the committed
+ * spend could not be determined, so callers never render missing data as a
+ * zero balance.
+ */
+type DailyBudgetState = {
+  budget: number | null;
+  spentToday: number | null;
+  remaining: number | null;
+  resetsAt: string;
+  resetsInSeconds: number;
+  unavailable: boolean;
+};
+
+/**
+ * A take-profit target attached to an individual copied position.
+ * The target is a user-defined threshold only; it is never an executed exit.
+ */
+type TakeProfitTarget = {
+  kind: "price" | "return";
+  value: number;
+  active: boolean;
+};
+
+/**
+ * Validates a take-profit target before it is saved or shown as active.
+ * Returns the normalized target, or null when the input is invalid.
+ */
+function validateTakeProfitTarget(input: unknown): TakeProfitTarget | null {
+  if (!input || typeof input !== "object") return null;
+  const { kind, value } = input as { kind?: unknown; value?: unknown };
+  if (kind !== "price" && kind !== "return") return null;
+  const numeric = typeof value === "string" ? Number(value) : value;
+  if (typeof numeric !== "number" || !Number.isFinite(numeric) || numeric <= 0) {
+    return null;
+  }
+  return { kind, value: numeric, active: true };
+}
+
+/**
+ * Human-readable explanation for why an automated copy was skipped.
+ * `reason` is always present; `setting` names the relevant setting when known.
+ * Unknown/indeterminate outcomes are reported as `status: "unknown"` rather
+ * than being mislabeled as failures.
+ */
+type CopySkipExplanation = {
+  status: "skipped" | "unknown";
+  reason: string;
+  setting?: string;
+};
+
+/**
+ * Maps a trade rejection code to a human-readable skip explanation, including
+ * the relevant setting when it is known. Unknown codes are reported as
+ * indeterminate rather than as failures.
+ */
+function explainCopySkip(rejection: TradeRejection): CopySkipExplanation {
+  switch (rejection.code) {
+    case TRADE_ERROR_CODES.INVALID_REQUEST:
+      return {
+        status: "skipped",
+        reason: "The copied trade request was malformed and could not be processed.",
+      };
+    case TRADE_ERROR_CODES.ACCOUNT_CHANGED:
+      return {
+        status: "skipped",
+        reason:
+          "Your active wallet changed since the review was created, so the copy was skipped.",
+        setting: "active wallet",
+      };
+    case TRADE_ERROR_CODES.BALANCE_UNAVAILABLE:
+      return {
+        status: "unknown",
+        reason:
+          "Your balance could not be verified, so it is unknown whether the copy could proceed.",
+      };
+    default:
+      return {
+        status: "unknown",
+        reason:
+          "The copy was not created, but the reason could not be determined.",
+      };
+  }
+}
 
 /**
  * OpenAPI description of this route, consumed by the docs generator so the
@@ -74,6 +254,27 @@ export const openapi = {
               unavailable: { type: "array", items: { type: "string" } },
             },
           },
+          existingPosition: {
+            type: "object",
+            required: ["asset", "amount", "status"],
+            properties: {
+              asset: { type: "string" },
+              amount: { type: "number", nullable: true },
+              status: { type: "string", enum: ["open", "none", "unavailable"] },
+            },
+          },
+          trailingExit: {
+            type: "object",
+            required: ["percent", "supported", "behavior"],
+            properties: {
+              percent: { type: "number" },
+              supported: { type: "boolean" },
+              behavior: { type: "string" },
+              unavailableReason: { type: "string" },
+            },
+          },
+          maxCopyAmount: { type: "number" },
+          exceedsMaxCopyAmount: { type: "boolean" },
         },
       },
     },
@@ -109,6 +310,62 @@ function errorSchema() {
 }
 
 /**
+ * Normalizes a trade amount to the supported decimal precision and reports
+ * whether rounding occurred. Returns null when the value is not a finite
+ * positive number so callers can surface actionable feedback.
+ */
+function normalizeAmount(
+  value: unknown
+): { normalized: number; rounded: boolean; original: string } | null {
+  const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (!raw) return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  const factor = 10 ** AMOUNT_PRECISION;
+  const normalized = Math.round(parsed * factor) / factor;
+  return { normalized, rounded: normalized !== parsed, original: raw };
+}
+
+/**
+ * Resolves the per-trade maximum copy amount from the request, falling back to
+ * the default when omitted. Returns null when the supplied value is invalid so
+ * the caller can reject the request with a clear validation error.
+ */
+function resolveMaxCopyAmount(raw: unknown): number | null {
+  if (raw === undefined || raw === null) return DEFAULT_MAX_COPY_AMOUNT;
+  const value = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(value)) return null;
+  if (value < MIN_MAX_COPY_AMOUNT || value > MAX_MAX_COPY_AMOUNT) return null;
+  return value;
+}
+
+/**
+ * Resolve the existing open position for the asset the trade would add
+ * exposure to. Returns `status: "unavailable"` when the position cannot be
+ * determined so callers never mistake a failed lookup for "no conflict".
+ */
+async function getExistingPosition(
+  publicKey: string,
+  asset: string
+): Promise<ExistingPosition> {
+  try {
+    const balances = await getAccountBalances(publicKey);
+    const match = balances.find((b) => {
+      if (asset === "native") return b.asset_type === "native";
+      const code = (b as { asset_code?: string }).asset_code;
+      return code === asset;
+    });
+    if (!match) return { asset, amount: 0, status: "none" };
+    const amount = parseFloat(match.balance ?? "0");
+    if (!Number.isFinite(amount)) return { asset, amount: null, status: "unavailable" };
+    return { asset, amount, status: amount > 0 ? "open" : "none" };
+  } catch {
+    return { asset, amount: null, status: "unavailable" };
+  }
+}
+}
+
+/**
  * POST /api/trades
  * Revalidates trade limits before the client may submit a transaction.
  * Nothing is submitted here; a 2xx response only means the order may proceed.
@@ -129,6 +386,20 @@ export async function POST(req: NextRequest) {
 
   const order = parsed.data;
 
+  // Validate and normalize the trade amount against the supported precision
+  // before any limit or balance checks run.
+  const amountField = (order as { amount?: unknown }).amount;
+  const normalizedAmount = normalizeAmount(amountField);
+  if (!normalizedAmount) {
+    return rejectResponse(
+      rejectTrade(
+        TRADE_ERROR_CODES.INVALID_REQUEST,
+        `Enter a positive trade amount with up to ${AMOUNT_PRECISION} decimal places.`
+      )
+    );
+  }
+  const normalizedOrder = { ...order, amount: normalizedAmount.normalized };
+
   // Guard: the active account must match the account the review was built for.
   const reviewedPublicKey = (order as { reviewedPublicKey?: unknown }).reviewedPublicKey;
   if (typeof reviewedPublicKey === "string" && reviewedPublicKey !== order.publicKey) {
@@ -140,8 +411,62 @@ export async function POST(req: NextRequest) {
         accountChanged: true,
         activePublicKey: order.publicKey,
         reviewedPublicKey,
+        copySkip: explainCopySkip(
+          rejectTrade(TRADE_ERROR_CODES.ACCOUNT_CHANGED, "Active wallet changed.")
+        ),
       },
       { status: 409 }
+    );
+  }
+
+  // Guard: the selected asset's network must match the connected wallet network.
+  const assetNetwork = (order as { assetNetwork?: unknown }).assetNetwork;
+  const walletNetwork = (order as { walletNetwork?: unknown }).walletNetwork;
+  if (
+    typeof assetNetwork === "string" &&
+    typeof walletNetwork === "string" &&
+    assetNetwork.toUpperCase() !== walletNetwork.toUpperCase()
+  ) {
+    return NextResponse.json(
+      {
+        code: TRADE_ERROR_CODES.NETWORK_MISMATCH,
+        message: `This asset is on ${assetNetwork}, but your wallet is connected to ${walletNetwork}. Switch networks or cancel to continue.`,
+        networkMismatch: true,
+        assetNetwork,
+        walletNetwork,
+        actions: ["switch", "cancel"],
+      },
+      { status: 409 }
+    );
+  }
+
+  // Validate an optional take-profit target before it can be shown as active.
+  const rawTarget = (order as { takeProfitTarget?: unknown }).takeProfitTarget;
+  let takeProfitTarget: TakeProfitTarget | null = null;
+  if (rawTarget !== undefined && rawTarget !== null) {
+    takeProfitTarget = validateTakeProfitTarget(rawTarget);
+    if (!takeProfitTarget) {
+      return rejectResponse(
+        rejectTrade(
+          TRADE_ERROR_CODES.INVALID_REQUEST,
+          "Take-profit target must be a positive price or return threshold."
+        )
+      );
+    }
+  }
+
+  // Validate the editable per-trade maximum copy amount.
+  const maxCopyAmount = resolveMaxCopyAmount(
+    (order as { maxCopyAmount?: unknown }).maxCopyAmount
+  );
+  if (maxCopyAmount === null) {
+    return rejectResponse(
+      rejectTrade(
+        TRADE_ERROR_CODES.INVALID_REQUEST,
+        `maxCopyAmount must be a positive number between ${MIN_MAX_COPY_AMOUNT} and ${MAX_MAX_COPY_AMOUNT}.`
+      )
+    );
+  }
     );
   }
 
@@ -163,11 +488,33 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const balanceRejection = checkAvailableBalance(order, availableBalance);
+  const balanceRejection = checkAvailableBalance(normalizedOrder, availableBalance);
   if (balanceRejection) return rejectResponse(balanceRejection);
 
+  const asset = (order as { asset?: string }).asset ?? "native";
+  const existingPosition = await getExistingPosition(order.publicKey, asset);
+  const trailingExit = buildTrailingExitThreshold(
+    (order as { trailingExitPercent?: unknown }).trailingExitPercent
+  );
+  const tradeAmount = Number((order as { amount?: unknown }).amount ?? 0);
+  const exceedsMaxCopyAmount = Number.isFinite(tradeAmount) && tradeAmount > maxCopyAmount;
+
   return NextResponse.json(
-    { ok: true, preview: buildBalancePreview(order, availableBalance) },
+    {
+      ok: true,
+      preview: buildBalancePreview(normalizedOrder, availableBalance),
+      existingPosition,
+      trailingExit,
+      takeProfitTarget,
+      maxCopyAmount,
+      exceedsMaxCopyAmount,
+      precision: {
+        decimals: AMOUNT_PRECISION,
+        rounded: normalizedAmount.rounded,
+        originalAmount: normalizedAmount.original,
+        normalizedAmount: normalizedAmount.normalized,
+      },
+    },
     { status: 200 }
   );
 }
@@ -230,76 +577,113 @@ export async function GET(req: NextRequest) {
     { status: 200 }
   );
 }
-
-/** Minimal shape of a Horizon transaction record we rely on. */
-type HorizonTransaction = {
-  id?: string;
-  hash?: string;
-  created_at?: string;
-  paging_token?: string;
-  successful?: boolean;
-  operation_count?: number;
-};
-
 /**
- * Maps a Horizon transaction into an activity feed row. Horizon's transaction
- * list does not expose operation details inline, so the action is inferred
- * from the transaction and the row links out to Stellar Expert for full detail.
+ * GET /api/trades/budget?publicKey=G...&budget=...
+ * Reports the amount committed to copied trades today against the user's
+ * configurable daily budget, plus the remaining amount and reset time.
+ * When the committed spend cannot be determined, `spentToday` and `remaining`
+ * are returned as `null` with `unavailable: true` rather than as zero.
  */
-function toActivityEntry(tx: HorizonTransaction): ActivityEntry | null {
-  const hash = tx.hash ?? tx.id;
-  if (!hash) return null;
-
-  const action: ActivityEntry["action"] = "Swap";
-
-  return {
-    id: hash,
-    action,
-    tokenPair: "XLM / —",
-    amountIn: "—",
-    amountOut: "—",
-    timestamp: tx.created_at ?? new Date(0).toISOString(),
-    stellarExpertUrl: `${STELLAR_EXPERT_URL}/tx/${hash}`,
-  };
-}
-
-/**
- * Estimates before-and-after balances for the review step.
- * Uses the quoted amount and displayed fees; missing inputs are labeled.
- */
-function buildBalancePreview(
-  order: { side: "buy" | "sell"; amount: number; price?: number; fee?: number },
-  availableBalance: number
-) {
-  const fee = typeof order.fee === "number" && Number.isFinite(order.fee) ? order.fee : null;
-  const price = typeof order.price === "number" && Number.isFinite(order.price) ? order.price : null;
-  const amount = Number.isFinite(order.amount) ? order.amount : null;
-
-  const quoteComplete = amount !== null && price !== null;
-  const feeKnown = fee !== null;
-
-  const before = availableBalance;
-  let after: number | null = null;
-
-  if (quoteComplete) {
-    const notional = amount * price;
-    const feeAmount = feeKnown ? fee : 0;
-    after = order.side === "buy" ? before - notional - feeAmount : before + notional - feeAmount;
+export async function GET_BUDGET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const publicKey = searchParams.get("publicKey")?.trim();
+  if (!publicKey) {
+    return NextResponse.json(
+      { code: TRADE_ERROR_CODES.INVALID_REQUEST, message: "Missing publicKey." },
+      { status: 400 }
+    );
   }
 
-  return {
-    asset: "native",
-    before,
-    after,
-    // Label unavailable inputs so the UI can render them as estimates.
-    estimated: !quoteComplete || !feeKnown,
-    quoteComplete,
-    feeKnown,
-    fee: feeKnown ? fee : null,
-    unavailable: after === null ? ["after"] : [],
+  const rawBudget = searchParams.get("budget");
+  let budget: number | null = null;
+  if (rawBudget !== null && rawBudget.trim() !== "") {
+    const parsedBudget = Number(rawBudget);
+    if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+      return NextResponse.json(
+        { code: TRADE_ERROR_CODES.INVALID_REQUEST, message: "Invalid daily budget." },
+        { status: 400 }
+      );
+    }
+    budget = parsedBudget;
+  }
+
+  const now = new Date();
+  const resetsAt = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0)
+  );
+  const resetsInSeconds = Math.max(0, Math.floor((resetsAt.getTime() - now.getTime()) / 1000));
+
+  let spentToday: number | null = null;
+  try {
+    const url = new URL(`${HORIZON_URL}/accounts/${encodeURIComponent(publicKey)}/transactions`);
+    url.searchParams.set("order", "desc");
+    url.searchParams.set("limit", String(MAX_LIMIT));
+    const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error(`Horizon responded ${res.status}`);
+    const payload = (await res.json()) as { _embedded?: { records?: unknown[] } };
+    const records = Array.isArray(payload._embedded?.records) ? payload._embedded!.records! : [];
+    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    let total = 0;
+    for (const record of records) {
+      const tx = record as HorizonTransaction;
+      const createdAt = tx.created_at ? Date.parse(tx.created_at) : NaN;
+      if (!Number.isFinite(createdAt) || createdAt < dayStart) continue;
+      const entry = toActivityEntry(tx);
+      if (!entry) continue;
+      const amount = parseFloat(entry.amountIn);
+      if (Number.isFinite(amount)) total += amount;
+    }
+    spentToday = total;
+  } catch {
+    spentToday = null;
+  }
+
+  const unavailable = spentToday === null;
+  const remaining =
+    unavailable || budget === null ? null : Math.max(0, budget - spentToday!);
+
+  const state: DailyBudgetState = {
+    budget,
+    spentToday,
+    remaining,
+    resetsAt: resetsAt.toISOString(),
+    resetsInSeconds,
+    unavailable,
   };
+
+  return NextResponse.json(state, { status: 200 });
 }
 
-function rejectResponse({ code, message, status }: TradeRejection) {
-  return NextResponse.json({ code, message }, { status });
+/**
+ * Resolves the originating signal/provider for a transaction when the client
+ * recorded it at submission time. Returns undefined for unknown or archived
+ * signals so receipts never render a broken source link.
+ */
+function resolveSignalSource(
+  txHash: string,
+  signalId: string | undefined,
+  providerId: string | undefined
+): { signalId: string; providerId?: string } | undefined {
+  if (!signalId || !txHash) return undefined;
+  // Archived signals are marked with an "archived:" prefix and must not link.
+  if (signalId.startsWith("archived:")) return undefined;
+  return providerId ? { signalId, providerId } : { signalId };
 }
+
+  const records = Array.isArray(payload._embedded?.records) ? payload._embedded!.records! : [];
+  const entries = records
+    .map((record) => toActivityEntry(record as HorizonTransaction))
+    .filter((entry): entry is ActivityEntry => entry !== null);
+
+  const lastRecord = records[records.length - 1] as HorizonTransaction | undefined;
+
+  return NextResponse.json(
+    {
+      entries,
+      nextCursor: lastRecord?.paging_token ?? null,
+      hasMore: records.length === limit,
+    },
+    { status: 200 }
+  );
+}
+

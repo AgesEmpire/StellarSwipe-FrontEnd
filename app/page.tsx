@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { PoolListSkeleton, SwapCardSkeleton } from "@/components/skeletons";
 
 interface Feature {
   title: string;
@@ -108,6 +110,84 @@ function HowItWorks() {
 }
 
 export default function Page() {
+  const [posts, setPosts] = useState<ForumPost[]>(INITIAL_POSTS);
+  const [activeProvider, setActiveProvider] = useState<string>(PROVIDERS[0]);
+  const [query, setQuery] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newBody, setNewBody] = useState("");
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setIsLoading(false), 600);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const visiblePosts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return posts
+      .filter((p) => p.provider === activeProvider)
+      .filter((p) =>
+        q === ""
+          ? true
+          : p.title.toLowerCase().includes(q) || p.body.toLowerCase().includes(q)
+      )
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  }, [posts, activeProvider, query]);
+
+  function createPost() {
+    if (!newTitle.trim() || !newBody.trim()) return;
+    const post: ForumPost = {
+      id: `p${Date.now()}`,
+      provider: activeProvider,
+      title: newTitle.trim(),
+      body: newBody.trim(),
+      author: "you",
+      likes: 0,
+      pinned: false,
+      comments: [],
+    };
+    setPosts((prev) => [post, ...prev]);
+    setNewTitle("");
+    setNewBody("");
+  }
+
+  function addComment(postId: string) {
+    const draft = (commentDrafts[postId] ?? "").trim();
+    if (!draft) return;
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? {
+              ...p,
+              comments: [
+                ...p.comments,
+                { id: `c${Date.now()}`, author: "you", body: draft },
+              ],
+            }
+          : p
+      )
+    );
+    setCommentDrafts((prev) => ({ ...prev, [postId]: "" }));
+  }
+
+  function likePost(postId: string) {
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, likes: p.likes + 1 } : p))
+    );
+  }
+
+  function togglePin(postId: string) {
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, pinned: !p.pinned } : p))
+    );
+  }
+
+  function deletePost(postId: string) {
+    setPosts((prev) => prev.filter((p) => p.id !== postId));
+  }
+
   return (
     <main className="min-h-screen bg-white text-gray-900">
       <header className="border-b border-gray-200">
@@ -130,30 +210,58 @@ export default function Page() {
         </div>
       </header>
 
-      <section className="bg-gradient-to-b from-blue-50 to-white">
-        <div className="mx-auto max-w-6xl px-4 py-16 text-center sm:px-6 sm:py-24 lg:px-8">
-          <h1 className="mx-auto max-w-3xl text-3xl font-extrabold tracking-tight text-gray-900 sm:text-4xl lg:text-5xl">
-            Follow trusted signals. Trade with confidence.
-          </h1>
-          <p className="mx-auto mt-6 max-w-2xl text-base text-gray-600 sm:text-lg">
-            Discover verified signal providers, learn from a community of traders, and make
-            informed decisions — all in one place.
-          </p>
-          <div className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-4">
-            <Link
-              href="/signup"
-              className="w-full rounded-md bg-blue-600 px-6 py-3 text-center text-base font-semibold text-white shadow-sm hover:bg-blue-700 sm:w-auto"
-            >
-              Get started — it&apos;s free
-            </Link>
-            <Link
-              href="/login"
-              className="w-full rounded-md border border-gray-300 bg-white px-6 py-3 text-center text-base font-semibold text-gray-900 hover:bg-gray-50 sm:w-auto"
-            >
-              Log in
-            </Link>
-          </div>
+      <nav className="mb-4 flex flex-wrap gap-2">
+        {PROVIDERS.map((provider) => (
+          <button
+            key={provider}
+            onClick={() => setActiveProvider(provider)}
+            className={`rounded-full px-3 py-1 text-sm ${
+              activeProvider === provider
+                ? "bg-blue-600 text-white"
+                : "bg-gray-100 text-gray-700"
+            }`}
+          >
+            {provider}
+          </button>
+        ))}
+      </nav>
+
+      <input
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search posts..."
+        className="mb-6 w-full rounded border p-2"
+      />
+
+      {isLoading ? (
+        <div className="space-y-6" aria-busy="true" aria-live="polite">
+          <SwapCardSkeleton />
+          <PoolListSkeleton rows={3} />
         </div>
+      ) : (
+        <>
+      <section className="mb-8 rounded border p-4">
+        <h2 className="mb-2 font-semibold">Start a discussion</h2>
+        <input
+          value={newTitle}
+          onChange={(e) => setNewTitle(e.target.value)}
+          placeholder="Title"
+          className="mb-2 w-full rounded border p-2"
+        />
+        <textarea
+          value={newBody}
+          onChange={(e) => setNewBody(e.target.value)}
+          placeholder="Share your insight..."
+          rows={4}
+          className="mb-2 w-full rounded border p-2"
+        />
+        <button
+          onClick={createPost}
+          className="rounded bg-blue-600 px-4 py-2 text-white"
+        >
+          Post
+        </button>
       </section>
 
       <FeatureCards />
