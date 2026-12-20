@@ -27,6 +27,15 @@ const ASSET_DECIMALS = 7;
 const FIAT_DECIMALS = 2;
 const MIN_AMOUNT = 0.0000001;
 
+// Trailing exit threshold bounds (percent). A trailing exit triggers a close
+// once the position's price retraces by this percentage from its peak.
+const MIN_TRAILING_THRESHOLD_PCT = 0.1;
+const MAX_TRAILING_THRESHOLD_PCT = 50;
+
+// Trailing exits are not yet executable on-chain. The control is surfaced to
+// users as unavailable until execution support ships.
+const TRAILING_EXIT_SUPPORTED = false;
+
 // Per-trade maximum amount (in fiat/USDC) for automated copies. A source
 // trade whose value exceeds this cap is flagged so the review step can mark
 // it clearly instead of silently copying an oversized trade.
@@ -72,6 +81,13 @@ const quoteRequestSchema = z.object({
       asset: z.string().trim().regex(amountPattern).optional(),
       fiat: z.string().trim().regex(amountPattern).optional(),
     })
+    .optional(),
+  // Optional trailing exit threshold (percent) for copied positions. When set,
+  // the position closes if price retraces this percentage from its peak.
+  trailingExitThresholdPct: z
+    .number()
+    .min(MIN_TRAILING_THRESHOLD_PCT, `Threshold must be at least ${MIN_TRAILING_THRESHOLD_PCT}%`)
+    .max(MAX_TRAILING_THRESHOLD_PCT, `Threshold must be at most ${MAX_TRAILING_THRESHOLD_PCT}%`)
     .optional(),
   // Optional per-trade cap (fiat/USDC) configured in settings. When omitted
   // the default cap applies. Must be a positive number within sensible bounds.
@@ -291,6 +307,39 @@ function formatAmount(value: number, decimals: number): string {
 }
 
 /**
+ * Describe the trailing exit threshold control for the review step.
+ *
+ * When execution is unsupported the control is reported as unavailable with
+ * an explanatory message so the UI can disable it rather than silently drop
+ * the user's configured threshold.
+ */
+function describeTrailingExit(thresholdPct?: number) {
+  if (!TRAILING_EXIT_SUPPORTED) {
+    return {
+      supported: false,
+      available: false,
+      thresholdPct: thresholdPct ?? null,
+      minPct: MIN_TRAILING_THRESHOLD_PCT,
+      maxPct: MAX_TRAILING_THRESHOLD_PCT,
+      behavior:
+        "Closes the position if price retraces the set percentage from its peak.",
+      message: "Trailing exit execution is not available yet.",
+    };
+  }
+
+  return {
+    supported: true,
+    available: true,
+    thresholdPct: thresholdPct ?? null,
+    minPct: MIN_TRAILING_THRESHOLD_PCT,
+    maxPct: MAX_TRAILING_THRESHOLD_PCT,
+    behavior:
+      "Closes the position if price retraces the set percentage from its peak.",
+    message: null,
+  };
+}
+
+/**
  * Estimate the balances a user will hold after the proposed trade.
  *
  * BUY  — spend fiat (total + fee), receive the asset.
@@ -379,6 +428,7 @@ function toResponse(quote: Quote) {
     price: quote.price,
     assetAmount: quote.assetAmount,
     fiatAmount: quote.fiatAmount,
+    price: quote.price,
     total: quote.total,
     fee: quote.fee,
     slippageBps: quote.slippageBps,
@@ -388,5 +438,6 @@ function toResponse(quote: Quote) {
     maxTradeAmount: quote.maxTradeAmount,
     exceedsMaxTradeAmount: quote.exceedsMaxTradeAmount,
     balances: estimateBalances(quote),
+    trailingExit: describeTrailingExit(quote.trailingExitThresholdPct),
   };
 }

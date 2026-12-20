@@ -1036,6 +1036,7 @@ export default function AppPage() {
             disabled={isMismatch && !dismissedMismatch}
           />
         </Suspense>
+        <TrailingExitThresholdControl />
         <CopyRuleEligibility />
         <MinimumBalanceExplainer />
         <CopyAllocationChart />

@@ -45,6 +45,70 @@ const DEFAULT_MAX_COPY_AMOUNT = 1000;
 const MIN_MAX_COPY_AMOUNT = 0.0000001;
 const MAX_MAX_COPY_AMOUNT = 1_000_000_000;
 
+/**
+ * Trailing exit threshold configuration for copied positions.
+ *
+ * A trailing exit threshold is a percentage drawdown from the position's peak
+ * price at which the position is closed. For example, a 5% threshold closes
+ * the position once its price falls 5% below the highest price observed since
+ * the position was opened.
+ *
+ * Trailing execution is not yet supported by the trade execution backend, so
+ * the control is surfaced as explicitly unavailable rather than silently
+ * ignored.
+ */
+const TRAILING_EXIT_SUPPORTED = false;
+const TRAILING_EXIT_MIN_PERCENT = 0.1;
+const TRAILING_EXIT_MAX_PERCENT = 100;
+
+type TrailingExitThreshold = {
+  /** Percentage drawdown from the position peak that triggers the exit. */
+  percent: number;
+  /** Whether trailing execution is currently available. */
+  supported: boolean;
+  /** Human-readable explanation of the threshold behavior. */
+  behavior: string;
+  /** Reason shown when trailing execution is unavailable. */
+  unavailableReason?: string;
+};
+
+/**
+ * Builds the trailing exit threshold descriptor for a position. Returns the
+ * normalized percentage plus an explicit availability flag so the UI can show
+ * the control as unavailable when trailing execution is unsupported.
+ */
+function buildTrailingExitThreshold(rawPercent: unknown): TrailingExitThreshold {
+  const behavior =
+    "Closes the position when its price falls this percentage below the highest price reached since the position was opened.";
+
+  if (!TRAILING_EXIT_SUPPORTED) {
+    return {
+      percent: 0,
+      supported: false,
+      behavior,
+      unavailableReason:
+        "Trailing exit execution is not yet supported for copied positions.",
+    };
+  }
+
+  const parsed = typeof rawPercent === "number" ? rawPercent : Number(rawPercent);
+  if (!Number.isFinite(parsed)) {
+    return {
+      percent: 0,
+      supported: false,
+      behavior,
+      unavailableReason: "Enter a trailing exit threshold between 0.1% and 100%.",
+    };
+  }
+
+  const clamped = Math.min(
+    Math.max(parsed, TRAILING_EXIT_MIN_PERCENT),
+    TRAILING_EXIT_MAX_PERCENT
+  );
+
+  return { percent: clamped, supported: true, behavior };
+}
+
 /** A single row in the user's activity feed. */
 type ActivityEntry = {
   id: string;
@@ -177,6 +241,16 @@ export const openapi = {
               feeKnown: { type: "boolean" },
               fee: { type: "number", nullable: true },
               unavailable: { type: "array", items: { type: "string" } },
+            },
+          },
+          trailingExit: {
+            type: "object",
+            required: ["percent", "supported", "behavior"],
+            properties: {
+              percent: { type: "number" },
+              supported: { type: "boolean" },
+              behavior: { type: "string" },
+              unavailableReason: { type: "string" },
             },
           },
           maxCopyAmount: { type: "number" },
@@ -371,6 +445,9 @@ export async function POST(req: NextRequest) {
   const balanceRejection = checkAvailableBalance(normalizedOrder, availableBalance);
   if (balanceRejection) return rejectResponse(balanceRejection);
 
+  const trailingExit = buildTrailingExitThreshold(
+    (order as { trailingExitPercent?: unknown }).trailingExitPercent
+  );
   const tradeAmount = Number((order as { amount?: unknown }).amount ?? 0);
   const exceedsMaxCopyAmount = Number.isFinite(tradeAmount) && tradeAmount > maxCopyAmount;
 
@@ -378,6 +455,7 @@ export async function POST(req: NextRequest) {
     {
       ok: true,
       preview: buildBalancePreview(normalizedOrder, availableBalance),
+      trailingExit,
       takeProfitTarget,
       maxCopyAmount,
       exceedsMaxCopyAmount,
