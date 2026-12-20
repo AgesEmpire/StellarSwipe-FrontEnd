@@ -38,6 +38,31 @@ const TOKENS: Token[] = [
 
 const EXCHANGE_RATE = 0.094; // 1 XLM = 0.094 USDC (mock)
 
+/** Base Stellar network fee per operation, in stroops (1 XLM = 10,000,000 stroops). */
+const BASE_FEE_STROOPS = 100;
+/** A simple swap executes as a two-operation path payment (sell + buy leg). */
+const SWAP_OPERATION_COUNT = 2;
+/** Multiplier applied during congestion to estimate a "fast" fee tier. */
+const PRIORITY_FEE_MULTIPLIER = 10;
+
+function stroopsToXlm(stroops: number): string {
+  return (stroops / 10_000_000).toFixed(7).replace(/0+$/, "").replace(/\.$/, ".0");
+}
+
+/** Estimated network (gas) fee for a swap, in both stroops and XLM, at normal and priority tiers. */
+function useGasFeeEstimate() {
+  return React.useMemo(() => {
+    const normalStroops = BASE_FEE_STROOPS * SWAP_OPERATION_COUNT;
+    const priorityStroops = normalStroops * PRIORITY_FEE_MULTIPLIER;
+    return {
+      normalStroops,
+      priorityStroops,
+      normalXlm: stroopsToXlm(normalStroops),
+      priorityXlm: stroopsToXlm(priorityStroops),
+    };
+  }, []);
+}
+
 // Mock USD prices per token, used only for the fiat input toggle (#1217).
 const USD_PRICE: Record<string, number> = {
   XLM: 0.11,
@@ -172,6 +197,7 @@ export function TokenSwapModal({
     ? (parseFloat(toAmount) * 0.995).toFixed(6)
     : "—";
   const canConfirm = !!fromAmount && parseFloat(fromAmount) > 0;
+  const gasFee = useGasFeeEstimate();
 
   const fromAmountNum = parseFloat(fromAmount) || 0;
   const protocolFee = (fromAmountNum * PROTOCOL_FEE_BPS) / 10000;
@@ -472,6 +498,11 @@ export function TokenSwapModal({
                       lpFee,
                       fromSymbol: fromToken.symbol,
                     }}
+                  />
+                  <TradeRow
+                    label="Network fee"
+                    hint={`Estimated Stellar base fee for this swap (${gasFee.normalStroops} stroops). A busy network may require a priority fee of up to ~${gasFee.priorityXlm} XLM (${gasFee.priorityStroops} stroops).`}
+                    value={`~${gasFee.normalXlm} XLM`}
                   />
                 </dl>
                 <QuoteContext context={quoteContext} />

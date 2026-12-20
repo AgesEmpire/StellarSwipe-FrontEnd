@@ -57,6 +57,10 @@ const OnboardingFlow = dynamic(
   () => import("@/components/OnboardingFlow").then((m) => m.OnboardingFlow),
   { ssr: false }
 );
+const OnboardingTour = dynamic(
+  () => import("@/components/OnboardingTour").then((m) => m.OnboardingTour),
+  { ssr: false }
+);
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -194,6 +198,7 @@ export function AppShell({ children }: AppShellProps) {
           onDiscard={handleDiscardDraft}
         />
       )}
+      <OnboardingTour />
       <main
         id="main-content"
         tabIndex={-1}
@@ -236,7 +241,7 @@ export function AppShell({ children }: AppShellProps) {
             <div className="flex min-w-0 flex-col gap-4">
               {/* Signal feed streamed in via Suspense */}
               <SignalFeedErrorBoundary>
-                <div className="min-w-0">{children}</div>
+                <div className="min-w-0" data-tour="swipe-feed">{children}</div>
               </SignalFeedErrorBoundary>
 
               <PortfolioErrorBoundary>
@@ -257,6 +262,7 @@ export function AppShell({ children }: AppShellProps) {
                       Preview skeleton
                     </button>
                     <button
+                      data-tour="swap-button"
                       onClick={() => {
                         setRecoveredDraft(null);
                         setModalOpen(true);
@@ -273,7 +279,7 @@ export function AppShell({ children }: AppShellProps) {
                 <PositionStopLossControl />
               </div>
 
-              <div className="w-full">
+              <div className="w-full" data-tour="activity-feed">
                 <RouteErrorBoundary featureName="Transaction history">
                   <TransactionActivityFeed />
                 </RouteErrorBoundary>
