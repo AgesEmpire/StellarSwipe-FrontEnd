@@ -2,7 +2,15 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, ArrowDown, ChevronDown, Info, Share2, ArrowUpDown } from "lucide-react";
+import {
+  X,
+  ArrowDown,
+  ChevronDown,
+  Info,
+  AlertTriangle,
+  Share2,
+  ArrowUpDown,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QuoteContext, type QuoteContextData } from "@/components/trade/QuoteContext";
@@ -14,6 +22,11 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  estimatePostSwapXlmBalance,
+  STELLAR_MINIMUM_ACCOUNT_RESERVE_XLM,
+  STELLAR_TRANSACTION_FEE_XLM,
+} from "@/lib/stellarReserve";
 import { getStoredReferralCode } from "@/lib/referralLink";
 
 const PROTOCOL_FEE_BPS = 15; // 0.15% protocol fee (mock)
@@ -192,13 +205,30 @@ export function TokenSwapModal({
     });
   }, [fromToken.symbol, toToken.symbol, fromAmount]);
 
-  const toAmount = fromAmount
-    ? (parseFloat(fromAmount) * EXCHANGE_RATE).toFixed(6)
+  const parsedFromAmount = Number(fromAmount);
+  const hasValidAmount = Number.isFinite(parsedFromAmount) && parsedFromAmount > 0;
+  const conversionRate =
+    fromToken.symbol === "XLM" ? EXCHANGE_RATE : 1 / EXCHANGE_RATE;
+  const toAmount = hasValidAmount
+    ? (parsedFromAmount * conversionRate).toFixed(6)
     : "";
   const minReceived = toAmount
     ? (parseFloat(toAmount) * 0.995).toFixed(6)
     : "—";
-  const canConfirm = !!fromAmount && parseFloat(fromAmount) > 0;
+  const xlmBalance = Number(TOKENS[0].balance.replace(",", ""));
+  const projectedXlmBalance = hasValidAmount
+    ? estimatePostSwapXlmBalance({
+        currentBalance: xlmBalance,
+        fromAmount: parsedFromAmount,
+        fromSymbol: fromToken.symbol,
+        toAmount: Number(toAmount),
+        toSymbol: toToken.symbol,
+      })
+    : null;
+  const wouldUnderfundAccount =
+    projectedXlmBalance !== null &&
+    projectedXlmBalance < STELLAR_MINIMUM_ACCOUNT_RESERVE_XLM;
+  const canConfirm = hasValidAmount && !wouldUnderfundAccount;
   const gasFee = useGasFeeEstimate();
 
   const fromAmountNum = parseFloat(fromAmount) || 0;
@@ -459,7 +489,7 @@ export function TokenSwapModal({
             )}
 
             {/* Trade details — shown once amount is entered */}
-            {canConfirm && (
+            {hasValidAmount && (
               <section
                 aria-labelledby="details-heading"
                 className="mt-4 rounded-xl border p-3 sm:p-4"
@@ -470,6 +500,54 @@ export function TokenSwapModal({
                 >
                   Trade preview details
                 </h2>
+                {wouldUnderfundAccount && projectedXlmBalance !== null && (
+                  <div
+                    className="mb-3 flex gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200"
+                    role="alert"
+                  >
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <p className="font-semibold">
+                        This swap would leave{" "}
+                        {projectedXlmBalance.toFixed(5)} XLM, below the{" "}
+                        {STELLAR_MINIMUM_ACCOUNT_RESERVE_XLM.toFixed(2)} XLM
+                        minimum reserve.
+                      </p>
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <button
+                              type="button"
+                              className="mt-1 inline-flex items-center gap-1 underline underline-offset-2"
+                              aria-label="Learn about Stellar's base reserve"
+                            >
+                              <Info className="h-3 w-3" aria-hidden="true" />
+                              Why is there a minimum?
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent className="max-w-64">
+                            <p>
+                              Stellar uses a base reserve of 0.5 XLM. A basic
+                              account needs 2 base reserves (1 XLM); additional
+                              account entries can require more.
+                            </p>
+                            <a
+                              className="mt-1 inline-block underline underline-offset-2"
+                              href="https://developers.stellar.org/docs/learn/fundamentals/stellar-data-structures/accounts#minimum-balance"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              Learn more about Stellar reserves
+                            </a>
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    </div>
+                  </div>
+                )}
                 <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
                   Demo estimate only; this is not a live executable quote.
                 </p>
@@ -513,6 +591,11 @@ export function TokenSwapModal({
                     hint={`Estimated Stellar base fee for this swap (${gasFee.normalStroops} stroops). A busy network may require a priority fee of up to ~${gasFee.priorityXlm} XLM (${gasFee.priorityStroops} stroops).`}
                     value={`~${gasFee.normalXlm} XLM`}
                   />
+                  <TradeRow
+                    label="Network fee"
+                    hint={`Estimated Stellar base fee for this swap (${gasFee.normalStroops} stroops). A busy network may require a priority fee of up to ~${gasFee.priorityXlm} XLM (${gasFee.priorityStroops} stroops).`}
+                    value={`~${gasFee.normalXlm} XLM`}
+                  />
                 </dl>
                 <QuoteContext context={quoteContext} />
               </section>
@@ -533,6 +616,8 @@ export function TokenSwapModal({
                 ? "Swap complete!"
                 : isSubmitting
                 ? "Confirming…"
+                : wouldUnderfundAccount
+                ? "Insufficient XLM for reserve"
                 : showBlockingDialog && !impactConfirmed
                 ? "Confirm high price impact to continue"
                 : canConfirm
