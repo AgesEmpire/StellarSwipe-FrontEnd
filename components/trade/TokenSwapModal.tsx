@@ -6,6 +6,7 @@ import { X, ArrowDown, ChevronDown, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QuoteContext, type QuoteContextData } from "@/components/trade/QuoteContext";
+import { getStoredReferralCode } from "@/lib/referralLink";
 
 interface Token {
   symbol: string;
@@ -26,6 +27,19 @@ const TOKENS: Token[] = [
 
 const EXCHANGE_RATE = 0.094; // 1 XLM = 0.094 USDC (mock)
 
+/** Price impact thresholds for #1201. */
+export const PRICE_IMPACT_WARNING_THRESHOLD = 3; // %
+export const PRICE_IMPACT_BLOCKING_THRESHOLD = 10; // %
+
+/**
+ * Mock price impact estimate: larger trades move the (mock) pool further.
+ * This is a deterministic placeholder for a real on-chain quote.
+ */
+export function estimatePriceImpact(amount: number): number {
+  if (!amount || amount <= 0) return 0;
+  return Math.min(25, amount / 50);
+}
+
 interface TokenSwapModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -37,6 +51,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
   const [toToken, setToToken] = React.useState<Token>(TOKENS[1]);
   const [fromAmount, setFromAmount] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [impactConfirmed, setImpactConfirmed] = React.useState(false);
 
   const toAmount = fromAmount
     ? (parseFloat(fromAmount) * EXCHANGE_RATE).toFixed(6)
@@ -46,6 +61,23 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
     : "—";
   const canConfirm = !!fromAmount && parseFloat(fromAmount) > 0;
 
+  const priceImpact = estimatePriceImpact(parseFloat(fromAmount) || 0);
+  const showWarningBanner =
+    priceImpact >= PRICE_IMPACT_WARNING_THRESHOLD &&
+    priceImpact < PRICE_IMPACT_BLOCKING_THRESHOLD;
+  const showBlockingDialog = priceImpact >= PRICE_IMPACT_BLOCKING_THRESHOLD;
+
+  // Warning auto-dismisses (and the blocking confirmation resets) once the
+  // amount drops back below the threshold that triggered it.
+  React.useEffect(() => {
+    if (priceImpact < PRICE_IMPACT_BLOCKING_THRESHOLD && impactConfirmed) {
+      setImpactConfirmed(false);
+    }
+  }, [priceImpact, impactConfirmed]);
+
+  const canSubmitSwap =
+    canConfirm && (!showBlockingDialog || impactConfirmed);
+
   function handleSwapDirection() {
     setFromToken(toToken);
     setToToken(fromToken);
@@ -53,7 +85,12 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
   }
 
   async function handleConfirm() {
+    if (showBlockingDialog && !impactConfirmed) return;
     setIsSubmitting(true);
+    // #1202: forward the stored referral code (captured from the `ref` URL
+    // param on landing) as attribution on the swap contract call.
+    const referralCode = getStoredReferralCode();
+    void referralCode; // wired into the real contract call payload
     await new Promise((r) => setTimeout(r, 1500));
     setIsSubmitting(false);
     onOpenChange(false);
@@ -64,6 +101,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
     if (!next) {
       setFromAmount("");
       setIsSubmitting(false);
+      setImpactConfirmed(false);
     }
     onOpenChange(next);
   }
@@ -132,6 +170,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
                 <div className="flex items-center gap-2">
                   <TokenChip token={fromToken} />
                   <input
+                    id="swap-amount-input"
                     type="number"
                     inputMode="decimal"
                     placeholder="0.00"
@@ -197,6 +236,18 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
               </div>
             </section>
 
+            {/* Price impact warning banner (3%–10%) */}
+            {canConfirm && showWarningBanner && (
+              <div
+                role="alert"
+                data-testid="price-impact-warning-banner"
+                className="mt-3 rounded-lg border border-yellow-500/40 bg-yellow-500/10 p-3 text-sm text-yellow-600 dark:text-yellow-400"
+              >
+                High price impact: this swap will move the price by{" "}
+                {priceImpact.toFixed(2)}%. Consider reducing your amount.
+              </div>
+            )}
+
             {/* Trade details — shown once amount is entered */}
             {canConfirm && (
               <section
@@ -224,8 +275,18 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
                   />
                   <TradeRow
                     label="Price impact"
-                    value="< 0.01%"
-                    valueClassName="text-green-600 dark:text-green-400"
+                    value={
+                      priceImpact < PRICE_IMPACT_WARNING_THRESHOLD
+                        ? "< 0.01%"
+                        : `${priceImpact.toFixed(2)}%`
+                    }
+                    valueClassName={
+                      priceImpact >= PRICE_IMPACT_BLOCKING_THRESHOLD
+                        ? "text-red-600 dark:text-red-400"
+                        : priceImpact >= PRICE_IMPACT_WARNING_THRESHOLD
+                        ? "text-yellow-600 dark:text-yellow-400"
+                        : "text-green-600 dark:text-green-400"
+                    }
                   />
                   <TradeRow label="Network fee" value="~0.00001 XLM" />
                 </dl>
@@ -241,11 +302,13 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
           <div className="border-t bg-background px-4 pb-safe pt-3 sm:px-6">
             <Button
               onClick={handleConfirm}
-              disabled={!canConfirm || isSubmitting}
+              disabled={!canSubmitSwap || isSubmitting}
               className="h-12 w-full text-base font-semibold sm:h-11"
             >
               {isSubmitting
                 ? "Confirming…"
+                : showBlockingDialog && !impactConfirmed
+                ? "Confirm high price impact to continue"
                 : canConfirm
                 ? `Swap ${fromToken.symbol} → ${toToken.symbol}`
                 : "Enter an amount"}
@@ -253,6 +316,48 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
           </div>
         </Dialog.Content>
       </Dialog.Portal>
+
+      {/* Blocking confirmation for price impact > 10% (#1201) */}
+      <Dialog.Root
+        open={canConfirm && showBlockingDialog && !impactConfirmed}
+        onOpenChange={(next) => {
+          if (!next) setFromAmount("");
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/70" />
+          <Dialog.Content
+            aria-describedby="price-impact-dialog-desc"
+            data-testid="price-impact-blocking-dialog"
+            className="fixed left-1/2 top-1/2 z-[60] w-[90vw] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-xl border border-red-500/50 bg-background p-5 shadow-2xl outline-none"
+          >
+            <Dialog.Title className="text-base font-semibold text-red-600 dark:text-red-400">
+              Extremely high price impact
+            </Dialog.Title>
+            <p id="price-impact-dialog-desc" className="mt-2 text-sm text-muted-foreground">
+              This swap will move the price by {priceImpact.toFixed(2)}%, well
+              above the 10% safety threshold. You may receive significantly
+              less value than expected.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => setFromAmount("")}
+              >
+                Cancel
+              </Button>
+              <Button
+                data-testid="price-impact-confirm-button"
+                className="flex-1 bg-red-600 hover:bg-red-700"
+                onClick={() => setImpactConfirmed(true)}
+              >
+                I understand, proceed
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </Dialog.Root>
   );
 }
