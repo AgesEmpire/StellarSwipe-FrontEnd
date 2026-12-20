@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { useReducedMotion } from "framer-motion";
 import {
   X,
   ArrowDown,
@@ -128,6 +129,8 @@ export function TokenSwapModal({
   const [toToken, setToToken] = React.useState<Token>(TOKENS[1]);
   const [fromAmount, setFromAmount] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [isFlipping, setIsFlipping] = React.useState(false);
+  const prefersReducedMotion = useReducedMotion();
   const [showConfetti, setShowConfetti] = React.useState(false);
   // #1217: toggle between entering the amount in token units or its USD equivalent.
   const [amountMode, setAmountMode] = React.useState<AmountMode>("token");
@@ -253,7 +256,7 @@ export function TokenSwapModal({
   const canSubmitSwap =
     canConfirm && (!showBlockingDialog || impactConfirmed);
 
-  function handleSwapDirection() {
+  function applySwapDirection() {
     setFromToken(toToken);
     setToToken(fromToken);
     setFromAmount(toAmount);
@@ -262,6 +265,21 @@ export function TokenSwapModal({
         ? (parseFloat(toAmount || "0") * (USD_PRICE[toToken.symbol] ?? 0)).toFixed(2)
         : toAmount
     );
+  }
+
+  function handleSwapDirection() {
+    if (prefersReducedMotion || isFlipping) {
+      applySwapDirection();
+      return;
+    }
+    setIsFlipping(true);
+  }
+
+  function handleFlipAnimationEnd(event: React.AnimationEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return;
+    if (!isFlipping) return;
+    applySwapDirection();
+    setIsFlipping(false);
   }
 
   async function handleConfirm() {
@@ -362,6 +380,13 @@ export function TokenSwapModal({
 
           {/* ── Scrollable body ─────────────────────────────────────────── */}
           <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-2 sm:px-6">
+            <div
+              className={cn(
+                "swap-card-flip",
+                isFlipping && "swap-card-flip--active"
+              )}
+              onAnimationEnd={handleFlipAnimationEnd}
+            >
             {/* From */}
             <section aria-labelledby="from-label">
               <div className="mb-1.5 flex items-center justify-between">
@@ -443,7 +468,8 @@ export function TokenSwapModal({
               <button
                 type="button"
                 onClick={handleSwapDirection}
-                className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-background bg-muted shadow-sm transition-all hover:bg-accent active:scale-90"
+                disabled={isFlipping}
+                className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-background bg-muted shadow-sm transition-all hover:bg-accent active:scale-90 disabled:opacity-60"
                 aria-label="Flip swap direction"
               >
                 <ArrowDown className="h-4 w-4" />
@@ -475,6 +501,7 @@ export function TokenSwapModal({
                 </div>
               </div>
             </section>
+            </div>
 
             {/* Price impact warning banner (3%–10%) */}
             {canConfirm && showWarningBanner && (

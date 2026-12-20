@@ -6,17 +6,35 @@ import { X, ArrowDown, ChevronDown, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QuoteContext, type QuoteContextData } from "@/components/trade/QuoteContext";
+import {
+  TokenSearchModal,
+  type TokenOption,
+} from "@/components/trade/TokenSearchModal";
 
 interface Token {
   symbol: string;
   name: string;
   balance: string;
   initials: string;
+  contractAddress?: string;
+  logoUrl?: string | null;
 }
 
 const TOKENS: Token[] = [
-  { symbol: "XLM", name: "Stellar Lumens", balance: "1,234.56", initials: "XL" },
-  { symbol: "USDC", name: "USD Coin",       balance: "500.00",   initials: "US" },
+  {
+    symbol: "XLM",
+    name: "Stellar Lumens",
+    balance: "1,234.56",
+    initials: "XL",
+    contractAddress: "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+  },
+  {
+    symbol: "USDC",
+    name: "USD Coin",
+    balance: "500.00",
+    initials: "US",
+    contractAddress: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+  },
 ];
 
 const EXCHANGE_RATE = 0.094; // 1 XLM = 0.094 USDC (mock)
@@ -32,6 +50,22 @@ export function TradeModal({ open, onOpenChange, quoteContext }: TradeModalProps
   const [toToken, setToToken]     = React.useState<Token>(TOKENS[1]);
   const [fromAmount, setFromAmount] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [tokenSearchSide, setTokenSearchSide] = React.useState<"from" | "to" | null>(
+    null
+  );
+
+  function handleTokenSelect(token: TokenOption) {
+    const next: Token = {
+      symbol: token.symbol,
+      name: token.name,
+      balance: token.balance,
+      initials: token.symbol.slice(0, 2).toUpperCase(),
+      contractAddress: token.contractAddress,
+      logoUrl: token.logoUrl,
+    };
+    if (tokenSearchSide === "from") setFromToken(next);
+    else if (tokenSearchSide === "to") setToToken(next);
+  }
 
   const toAmount    = fromAmount ? (parseFloat(fromAmount) * EXCHANGE_RATE).toFixed(6) : "";
   const minReceived = toAmount   ? (parseFloat(toAmount)   * 0.995).toFixed(6)         : "—";
