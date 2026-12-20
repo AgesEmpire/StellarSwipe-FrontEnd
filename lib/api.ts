@@ -129,6 +129,7 @@ export async function fetchSignals(
   if (params.page !== undefined) qs.set("page", String(params.page));
   if (params.pageSize !== undefined)
     qs.set("pageSize", String(params.pageSize));
+  if (params.action !== undefined) qs.set("action", params.action);
   const query = qs.toString();
   return apiFetch<SignalFeedPage>(
     `/api/signals${query ? `?${query}` : ""}`,
