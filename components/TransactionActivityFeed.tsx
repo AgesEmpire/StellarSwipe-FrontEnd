@@ -51,7 +51,8 @@ import { PrivateValue } from "@/components/PrivateValue";
 import { JournalReminderChip } from "@/components/JournalReminderChip";
 import { JournalReminderDialog } from "@/components/JournalReminderDialog";
 import { JournalRevisionCompare } from "@/components/JournalRevisionCompare";
-import { downloadJournalExport } from "@/lib/journalExport";
+import { downloadJournalExport, downloadJournalExportCsv } from "@/lib/journalExport";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const TYPE_OPTIONS = [
   { label: "All", value: "ALL" },
@@ -181,11 +182,76 @@ const LOAD_MORE_THRESHOLD = 300;
 const PAGE_SIZE = 20;
 
 /**
+ * Infinite-scroll batch size (#1200): the initial batch and every
+ * subsequent batch loaded as the user scrolls near the bottom.
+ */
+const FEED_PAGE_SIZE = 20;
+
+/**
  * Virtualized height of the list container.
  * The list takes up to this height and scrolls internally.
  * Large enough to show ~5 rows comfortably without requiring a full-page scroll.
  */
 const LIST_CONTAINER_HEIGHT = "min(60vh, 800px)";
+
+/**
+ * Skeleton placeholder that mirrors the transaction row layout while the
+ * initial history fetch / wallet connection is in flight.
+ */
+export function TransactionHistorySkeleton({
+  rows = 4,
+  className,
+}: {
+  rows?: number;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn("flex flex-col gap-3", className)}
+      role="status"
+      aria-busy="true"
+      aria-label="Loading transaction history"
+    >
+      {Array.from({ length: rows }).map((_, index) => (
+        <div
+          key={index}
+          className="w-full rounded-3xl border border-white/10 bg-background/80 p-4 shadow-sm"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-2">
+              <Skeleton className="mt-1 h-4 w-4 rounded" />
+              <div className="min-w-0 space-y-2">
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-3 w-20" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Skeleton className="h-5 w-24 rounded-full" />
+              <Skeleton className="h-5 w-20 rounded-full" />
+            </div>
+          </div>
+
+          <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-center">
+            <div className="grid gap-2 sm:grid-cols-3">
+              {Array.from({ length: 3 }).map((__, statIndex) => (
+                <div key={statIndex} className="space-y-1.5">
+                  <Skeleton className="h-3 w-16" />
+                  <Skeleton className="h-4 w-24" />
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Skeleton className="h-6 w-16 rounded-full" />
+              <Skeleton className="h-6 w-20 rounded-full" />
+              <Skeleton className="h-6 w-16 rounded-full" />
+            </div>
+          </div>
+        </div>
+      ))}
+      <span className="sr-only">Loading transaction history…</span>
+    </div>
+  );
+}
 
 /** Renders `text` with every search-term match wrapped in a `<mark>`. */
 function HighlightedText({ text, terms }: { text: string; terms: readonly string[] }) {
@@ -260,6 +326,13 @@ export function TransactionActivityFeed() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isArchiveConfirmOpen, setIsArchiveConfirmOpen] = useState(false);
   const [isBulkUpdating, setIsBulkUpdating] = useState(false);
+  // True until the first client-side history read settles, so the feed can
+  // show skeleton rows instead of a blank area during initial loading.
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+
+  useEffect(() => {
+    setIsInitialLoading(false);
+  }, []);
 
   // Track the filtered list length so we can detect when new records are
   // appended without resetting scroll position.
@@ -398,6 +471,46 @@ export function TransactionActivityFeed() {
     incompleteMap,
     searchTerms,
   ]);
+
+  // ── Infinite scroll pagination (#1200) ──────────────────────────────────
+  // Only the first `visibleCount` of the filtered/sorted records are
+  // rendered. Scrolling near the bottom (via VirtualizedList's
+  // onEndReached) loads the next batch. Changing filters/sort resets back
+  // to the first page since the underlying result set changed.
+  const [visibleCount, setVisibleCount] = useState(FEED_PAGE_SIZE);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+
+  useEffect(() => {
+    setVisibleCount(FEED_PAGE_SIZE);
+  }, [
+    showArchived,
+    typeFilter,
+    statusFilter,
+    assetFilter,
+    walletFilter,
+    dateFrom,
+    dateTo,
+    sortOrder,
+    tagFilters,
+    incompleteOnly,
+    searchTerms,
+  ]);
+
+  const paginated = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
+  const hasMore = visibleCount < filtered.length;
+
+  const handleLoadMore = useCallback(() => {
+    if (isLoadingMore || !hasMore) return;
+    setIsLoadingMore(true);
+    // Simulates the latency of fetching the next batch from the backend.
+    setTimeout(() => {
+      setVisibleCount((prev) => Math.min(prev + FEED_PAGE_SIZE, filtered.length));
+      setIsLoadingMore(false);
+    }, 250);
+  }, [isLoadingMore, hasMore, filtered.length]);
 
   // Drop selections that are no longer visible so bulk actions never touch
   // rows the user cannot see.
@@ -609,6 +722,41 @@ export function TransactionActivityFeed() {
     );
   }, [history, selectedIds]);
 
+  // Exports exactly the selected entries as CSV (issue #1205); mirrors the
+  // JSON export's empty-selection / blocked-download / failure handling.
+  const handleExportSelectedCsv = useCallback(() => {
+    const selected = history.filter((item) => selectedIds.includes(item.id));
+    const result = downloadJournalExportCsv(selected);
+    if (!result.ok) {
+      if (result.reason === "empty-selection") {
+        toast.error("Nothing selected to export", {
+          description: result.message,
+          duration: 4000,
+        });
+        return;
+      }
+      if (result.reason === "download-blocked") {
+        toast.error("Download blocked", {
+          description: `${result.message} Allow downloads for this site, then select the entries and export again.`,
+          duration: 6000,
+        });
+        return;
+      }
+      toast.error("Export failed", {
+        description: `${result.message} Try exporting again, or select fewer entries.`,
+        duration: 6000,
+      });
+      return;
+    }
+    toast.success(
+      `Exported ${result.count} ${result.count === 1 ? "entry" : "entries"}`,
+      {
+        description: `${result.filename} was saved to your downloads.`,
+        duration: 3000,
+      }
+    );
+  }, [history, selectedIds]);
+
   // Clears only the tag selection so type, status and sort stay as they are.
   const clearTagFilters = useCallback(() => setTagFilters([]), []);
 
@@ -620,10 +768,11 @@ export function TransactionActivityFeed() {
   // position.  Loading more records appends to the total height without
   // disturbing already-rendered rows or resetting scroll position.
   const virtualList = useVirtualActivityList({
-    items: filtered,
+    items: paginated,
     itemHeight: ROW_HEIGHT,
     overscan: OVERSCAN,
     loadMoreThreshold: LOAD_MORE_THRESHOLD,
+    onLoadMore: handleLoadMore,
   });
 
   // ── Editing state ──────────────────────────────────────────────────────
@@ -1111,6 +1260,14 @@ export function TransactionActivityFeed() {
             <Download size={12} aria-hidden="true" />
             Export selected (JSON)
           </button>
+          <button
+            type="button"
+            onClick={handleExportSelectedCsv}
+            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-foreground transition hover:border-white/20 hover:bg-white/10"
+          >
+            <Download size={12} aria-hidden="true" />
+            Export selected (CSV)
+          </button>
         </div>
       </div>
 
@@ -1154,7 +1311,9 @@ export function TransactionActivityFeed() {
       )}
 
       {/* ── List ────────────────────────────────────────────────────────── */}
-      {filtered.length === 0 ? (
+      {isInitialLoading ? (
+        <TransactionHistorySkeleton rows={4} />
+      ) : filtered.length === 0 ? (
         <EmptyState
           title="No activity for these filters"
           description="Try adjusting or clearing the filters to see matching transactions."
@@ -1193,7 +1352,27 @@ export function TransactionActivityFeed() {
             className="rounded-2xl"
             style={{ height: LIST_CONTAINER_HEIGHT } as React.CSSProperties}
             endReachedThreshold={LOAD_MORE_THRESHOLD}
+            onEndReached={handleLoadMore}
           />
+
+          {/* Infinite scroll status (#1200) */}
+          {isLoadingMore && (
+            <div
+              className="flex items-center justify-center gap-2 py-3 text-sm text-muted-foreground"
+              data-testid="transaction-feed-loading-more"
+            >
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading more transactions…
+            </div>
+          )}
+          {!isLoadingMore && !hasMore && paginated.length > 0 && (
+            <p
+              className="py-3 text-center text-sm text-muted-foreground"
+              data-testid="transaction-feed-end"
+            >
+              No more transactions.
+            </p>
+          )}
         </>
       )}
 

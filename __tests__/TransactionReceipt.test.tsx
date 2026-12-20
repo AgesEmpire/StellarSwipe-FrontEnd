@@ -85,4 +85,44 @@ describe('TransactionReceipt', () => {
       screen.queryByRole('link', { name: /view on explorer/i }),
     ).not.toBeInTheDocument();
   });
+
+  it('links a copied-trade receipt back to its originating signal and provider', () => {
+    render(
+      <TransactionReceipt
+        transaction={{
+          ...complete,
+          sourceSignalId: 'sig-42',
+          sourceProvider: 'Alpha Trader',
+        }}
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: /view source signal/i });
+    expect(link).toHaveAttribute('href', '/signals/sig-42');
+    expect(screen.getByText('Alpha Trader')).toBeInTheDocument();
+  });
+
+  it('does not render a source link for archived signals', () => {
+    render(
+      <TransactionReceipt
+        transaction={{
+          ...complete,
+          sourceSignalId: 'sig-42',
+          sourceSignalArchived: true,
+        }}
+      />,
+    );
+
+    expect(
+      screen.queryByRole('link', { name: /view source signal/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('does not render a source link when the originating signal is unknown', () => {
+    render(<TransactionReceipt transaction={complete} />);
+
+    expect(
+      screen.queryByRole('link', { name: /view source signal/i }),
+    ).not.toBeInTheDocument();
+  });
 });
