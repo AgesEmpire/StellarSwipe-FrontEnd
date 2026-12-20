@@ -1,7 +1,7 @@
 "use client";
 
 import { ReactNode, useId, useState } from "react";
-import { Bell, Globe2, History, LayoutGrid, Moon, Network, Palette, Search, Wallet2, X } from "lucide-react";
+import { Bell, Globe2, History, LayoutGrid, Moon, Network, Palette, Search, Tags, Wallet2, X } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { AccentColorPicker } from "@/components/AccentColorPicker";
 import { HighContrastPreview } from "@/components/HighContrastPreview";
@@ -14,6 +14,9 @@ import { LanguageSelector } from "@/components/LanguageSelector";
 import { NotificationManageMenu } from "@/components/NotificationManageMenu";
 import { QuietHoursSettings } from "@/components/QuietHoursSettings";
 import { NetworkSwitcher } from "@/components/NetworkSwitcher";
+import { RecipientLabels } from "@/components/wallet/RecipientLabels";
+import { WalletBalanceOverview } from "@/components/wallet/WalletBalanceOverview";
+import { WalletIdentityCard } from "@/components/wallet/WalletIdentityCard";
 import { SettingsHistory } from "@/components/SettingsHistory";
 import { useCurrencyStore } from "@/store/useCurrencyStore";
 import { useFeedDensityStore } from "@/store/useFeedDensityStore";
@@ -21,6 +24,9 @@ import { useTradeEntryModeStore } from "@/store/useTradeEntryModeStore";
 import { useThemeStore } from "@/store/useThemeStore";
 import { useOnboardingStore } from "@/store/useOnboardingStore";
 import { useGuidedTourStore } from "@/store/useGuidedTourStore";
+import { useWalletStore } from "@/store/useWalletStore";
+import { useReceiveAddress } from "@/hooks/useReceiveAddress";
+import { networkLabel } from "@/lib/stellarAddress";
 import { Button } from "@/components/ui/button";
 import { RotateCcw } from "lucide-react";
 import { searchSettings, type SettingsSearchEntry } from "@/lib/settingsSearch";
@@ -204,6 +210,26 @@ export function PreferencesHub() {
       </PreferencesSection>
 
       <PreferencesSection
+        id="prefs-wallets"
+        icon={<Wallet2 size={16} aria-hidden="true" />}
+        title="Connected wallets"
+        description="Compare balances and share a public wallet identity."
+      >
+        <WalletTools />
+      </PreferencesSection>
+
+      <PreferencesSection
+        id="prefs-recipients"
+        icon={<Tags size={16} aria-hidden="true" />}
+        title="Recipient labels"
+        description="Name public Stellar addresses you use often. Labels are saved only in this browser."
+      >
+        <SettingAnchor id="setting-recipient-labels">
+          <RecipientLabels />
+        </SettingAnchor>
+      </PreferencesSection>
+
+      <PreferencesSection
         id="prefs-language"
         icon={<Globe2 size={16} aria-hidden="true" />}
         title="Language"
@@ -258,6 +284,31 @@ export function PreferencesHub() {
         <SettingsHistory />
       </PreferencesSection>
     </div>
+  );
+}
+
+function WalletTools() {
+  const connectedWallets = useWalletStore((s) => s.wallets);
+  const selectedNetwork = useWalletStore((s) => s.network);
+  const receive = useReceiveAddress();
+  const wallets = connectedWallets.length > 0
+    ? connectedWallets
+    : receive.address ? [{ publicKey: receive.address }] : [];
+  const network = connectedWallets.length > 0 ? networkLabel(selectedNetwork) : receive.network;
+
+  return (
+    <>
+      <SettingAnchor id="setting-wallet-balances">
+        <h3 className="mb-2 text-sm font-medium">Wallet balances</h3>
+        <WalletBalanceOverview wallets={wallets} network={network} />
+      </SettingAnchor>
+      <SettingAnchor id="setting-wallet-identity">
+        <div className="border-t border-border pt-4">
+          <h3 className="mb-2 text-sm font-medium">QR identity card</h3>
+          <WalletIdentityCard wallets={wallets} network={network} />
+        </div>
+      </SettingAnchor>
+    </>
   );
 }
 
