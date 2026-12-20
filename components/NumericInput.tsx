@@ -7,11 +7,12 @@ import {
   useId,
   useRef,
 } from "react";
-import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import {
   validateNumeric,
   type NumericValidationOptions,
 } from "@/hooks/useNumericValidation";
+import { Input } from "@/components/Input";
 import { cn } from "@/lib/utils";
 
 export interface NumericInputProps extends NumericValidationOptions {
@@ -76,9 +77,6 @@ export function NumericInput({
   requiredMessage,
 }: NumericInputProps) {
   const fieldId = useId();
-  const errorId = `${fieldId}-error`;
-  const helperId = `${fieldId}-helper`;
-  const hintId = `${fieldId}-hint`;
 
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -122,24 +120,20 @@ export function NumericInput({
     [value, onChange, onBlur]
   );
 
+  // The shared Input primitive owns the base styling, error/success borders,
+  // disabled treatment, and aria-invalid wiring.  We only add the padding
+  // needed to make room for the unit suffix / success tick.
   const inputClasses = cn(
-    "w-full rounded-lg border bg-transparent py-2 text-sm outline-none transition-colors",
-    unit ? "pl-3 pr-10" : "px-3",
-    error
-      ? "border-destructive focus:ring-1 focus:ring-destructive"
-      : isValid
-      ? "border-emerald-500/60 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40"
-      : "border-border focus:border-foreground focus:ring-1 focus:ring-foreground/20",
-    disabled && "opacity-50 cursor-not-allowed"
+    unit ? "pl-3 pr-10" : undefined,
+    isValid && !unit && "pr-8"
   );
 
-  const describedBy = [
-    error ? errorId : null,
-    constraintHint && !error ? hintId : null,
-    helperText && !error && !constraintHint ? helperId : null,
-  ]
-    .filter(Boolean)
-    .join(" ") || undefined;
+  // The shared Input primitive renders the error message (role="alert") and
+  // helper text itself, wiring aria-describedby for us.  The constraint hint
+  // is NumericInput-specific, so we surface it as the helper text when there
+  // is no error and no explicit helperText was provided.
+  const resolvedHelperText =
+    helperText ?? (constraintHint || undefined);
 
   return (
     <div className={cn("space-y-1.5", className)}>
@@ -156,7 +150,7 @@ export function NumericInput({
       </label>
 
       <div className="relative">
-        <input
+        <Input
           ref={inputRef}
           id={fieldId}
           name={name}
@@ -168,8 +162,9 @@ export function NumericInput({
           disabled={disabled}
           required={required}
           placeholder={placeholder ?? (isPercent ? "0–100" : undefined)}
-          aria-invalid={!!error}
-          aria-describedby={describedBy}
+          error={error ?? undefined}
+          helperText={resolvedHelperText}
+          success={isValid}
           autoComplete="off"
           className={inputClasses}
         />
@@ -193,30 +188,6 @@ export function NumericInput({
           />
         )}
       </div>
-
-      {/* Constraint hint (visible below the field when no error) */}
-      {constraintHint && !error && (
-        <p id={hintId} className="text-xs text-foreground-muted">
-          {constraintHint}
-        </p>
-      )}
-
-      {/* Error message — role="alert" so screenreaders announce it */}
-      {error ? (
-        <p
-          id={errorId}
-          role="alert"
-          aria-live="assertive"
-          className="flex items-center gap-1 text-xs text-destructive"
-        >
-          <AlertCircle size={12} aria-hidden="true" />
-          {error}
-        </p>
-      ) : helperText && !constraintHint ? (
-        <p id={helperId} className="text-xs text-foreground-muted">
-          {helperText}
-        </p>
-      ) : null}
     </div>
   );
 }
