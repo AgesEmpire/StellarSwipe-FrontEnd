@@ -3,21 +3,44 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, X } from "lucide-react";
+import { Menu, X, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { KeyboardShortcutsButton } from "@/components/KeyboardShortcutsButton";
 import { KeyboardShortcutsHelpModal } from "@/components/KeyboardShortcutsHelpModal";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 
+const NAV_LINKS = [
+  { href: "/", label: "Home" },
+  { href: "/app", label: "Signals" },
+] as const;
+
+function isActiveRoute(pathname: string | null, href: string): boolean {
+  if (!pathname) return false;
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export function NavHeader() {
   const pathname = usePathname();
   const [showKeyboardHelp, setShowKeyboardHelp] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   // Close the mobile menu whenever the route changes
   useEffect(() => {
     setMobileMenuOpen(false);
+    setUserMenuOpen(false);
   }, [pathname]);
+
+  // Close the mobile menu on Escape
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [mobileMenuOpen]);
 
   // Register keyboard shortcut for "?" to toggle the help modal
   useKeyboardShortcuts([
@@ -39,30 +62,63 @@ export function NavHeader() {
           </Link>
 
           <div className="hidden items-center gap-4 md:flex">
-            <Link
-              href="/"
-              className={cn(
-                "text-sm font-medium transition-colors hover:text-accent-primary",
-                pathname === "/" ? "text-accent-primary" : "text-foreground-muted"
-              )}
-            >
-              Home
-            </Link>
-            <Link
-              href="/app"
-              className={cn(
-                "text-sm font-medium transition-colors hover:text-accent-primary",
-                pathname === "/app"
-                  ? "text-accent-primary"
-                  : "text-foreground-muted"
-              )}
-            >
-              Signals
-            </Link>
+            {NAV_LINKS.map((link) => {
+              const active = isActiveRoute(pathname, link.href);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "text-sm font-medium transition-colors hover:text-accent-primary",
+                    active ? "text-accent-primary" : "text-foreground-muted"
+                  )}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
             <div className="flex items-center gap-2 border-l border-border pl-4">
               <KeyboardShortcutsButton
                 onClick={() => setShowKeyboardHelp(true)}
               />
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setUserMenuOpen((open) => !open)}
+                  aria-expanded={userMenuOpen}
+                  aria-haspopup="menu"
+                  aria-controls="user-menu"
+                  aria-label="Open user menu"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-foreground/5 text-foreground-muted transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <User size={18} aria-hidden="true" />
+                </button>
+                {userMenuOpen && (
+                  <div
+                    id="user-menu"
+                    role="menu"
+                    className="absolute right-0 mt-2 w-44 rounded-lg border border-border bg-background p-1 shadow-lg"
+                  >
+                    <Link
+                      href="/app"
+                      role="menuitem"
+                      onClick={() => setUserMenuOpen(false)}
+                      className="flex min-h-9 items-center rounded-md px-3 text-sm text-foreground-muted transition-colors hover:bg-foreground/10 hover:text-foreground"
+                    >
+                      Dashboard
+                    </Link>
+                    <Link
+                      href="/"
+                      role="menuitem"
+                      onClick={() => setUserMenuOpen(false)}
+                      className="flex min-h-9 items-center rounded-md px-3 text-sm text-foreground-muted transition-colors hover:bg-foreground/10 hover:text-foreground"
+                    >
+                      Home
+                    </Link>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -86,24 +142,34 @@ export function NavHeader() {
             className="border-t border-border px-4 pb-3 pt-2 md:hidden"
           >
             <div className="flex flex-col gap-1">
-              <Link
-                href="/"
-                className={cn(
-                  "flex min-h-11 items-center rounded-lg px-3 text-sm font-medium transition-colors hover:bg-foreground/10",
-                  pathname === "/" ? "text-accent-primary" : "text-foreground-muted"
-                )}
-              >
-                Home
-              </Link>
-              <Link
-                href="/app"
-                className={cn(
-                  "flex min-h-11 items-center rounded-lg px-3 text-sm font-medium transition-colors hover:bg-foreground/10",
-                  pathname === "/app" ? "text-accent-primary" : "text-foreground-muted"
-                )}
-              >
-                Signals
-              </Link>
+              {NAV_LINKS.map((link) => {
+                const active = isActiveRoute(pathname, link.href);
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={cn(
+                      "flex min-h-11 items-center rounded-lg px-3 text-sm font-medium transition-colors hover:bg-foreground/10",
+                      active ? "text-accent-primary" : "text-foreground-muted"
+                    )}
+                  >
+                    {link.label}
+                  </Link>
+                );
+              })}
+              <div className="flex min-h-11 items-center gap-2 px-3">
+                <span
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-foreground/5 text-foreground-muted"
+                  aria-hidden="true"
+                >
+                  <User size={18} />
+                </span>
+                <span className="text-sm font-medium text-foreground-muted">
+                  Account
+                </span>
+              </div>
               <div className="flex min-h-11 items-center px-3">
                 <KeyboardShortcutsButton
                   onClick={() => {

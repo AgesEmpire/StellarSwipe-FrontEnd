@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/router";
 import { motion, useReducedMotion } from "framer-motion";
 import { useWallet } from "@/hooks/useWallet";
 import { useTransactionStore } from "@/store/useTransactionStore";
@@ -61,6 +62,7 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
+  const router = useRouter();
   const { publicKey, connected } = useWallet();
   const { assets } = usePortfolio();
   const addTransaction = useTransactionStore((state) => state.addTransaction);
@@ -78,6 +80,13 @@ export function AppShell({ children }: AppShellProps) {
   useEffect(() => {
     setDraftPrompt(loadTradeDraft());
   }, []);
+
+  // Auth guard: unauthenticated users are redirected to the login route.
+  useEffect(() => {
+    if (!connected) {
+      void router.replace("/login");
+    }
+  }, [connected, router]);
 
   const handleRestoreDraft = () => {
     if (!draftPrompt) return;
@@ -131,6 +140,8 @@ export function AppShell({ children }: AppShellProps) {
   useFocusReturn(walletModalOpen);
 
   if (!connected) {
+    // Redirect is in flight; render a minimal placeholder until the router
+    // navigates to /login so protected content never flashes.
     return (
       <PageTransition>
         <OnboardingFlow />
@@ -149,7 +160,7 @@ export function AppShell({ children }: AppShellProps) {
               StellarSwipe
             </h1>
             <p className="mt-2 text-foreground-muted">
-              Connect your Freighter wallet to get started
+              Redirecting to login…
             </p>
           </motion.div>
 
@@ -166,11 +177,11 @@ export function AppShell({ children }: AppShellProps) {
             className="flex flex-col items-center gap-4"
           >
             <Button
-              onClick={() => setWalletModalOpen(true)}
+              onClick={() => router.push("/login")}
               size="lg"
               className="focus:ring-2 focus:ring-blue-500"
             >
-              Connect Wallet
+              Go to login
             </Button>
           </motion.div>
 

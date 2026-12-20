@@ -2,6 +2,8 @@
 
 import { useEffect } from "react";
 import dynamic from "next/dynamic";
+import { usePathname } from "next/navigation";
+import { RouterProvider } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { ToastProvider } from "@/components/ui/toast";
@@ -12,6 +14,8 @@ import { useServiceWorker } from "@/hooks/useServiceWorker";
 import { IdleSessionGuard } from "@/components/IdleSessionGuard";
 import { NetworkMismatchBanner } from "@/components/NetworkMismatchBanner";
 import { startSettingsHistoryTracking } from "@/lib/settingsRegistry";
+import { AuthProvider } from "@/lib/auth";
+import { createAppRouter } from "@/router";
 
 // React Query Devtools are only useful while developing locally. Gating the
 // dynamic import on NODE_ENV means the `development` branch is statically
@@ -31,6 +35,13 @@ const ReactQueryDevtools: React.ComponentType<{ initialIsOpen?: boolean }> =
 export function Providers({ children }: { children: React.ReactNode }) {
   useCrossTabSync();
   useServiceWorker();
+
+  // Next.js keeps ownership of the document shell, so the React Router
+  // instance is created once and kept in sync with the current pathname.
+  // This lets the router render the matching route tree while Next.js still
+  // handles navigation, prefetching and SSR.
+  const pathname = usePathname();
+  const router = createAppRouter(pathname);
 
   // Record preference changes from any surface for the settings history (#900).
   useEffect(() => startSettingsHistoryTracking(), []);
@@ -59,11 +70,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <PerformanceMonitoringProvider>
-        <NetworkMismatchBanner />
-        <IdleSessionGuard />
-        {children}
-      </PerformanceMonitoringProvider>
+      <AuthProvider>
+        <PerformanceMonitoringProvider>
+          <NetworkMismatchBanner />
+          <IdleSessionGuard />
+          <RouterProvider router={router} />
+        </PerformanceMonitoringProvider>
+      </AuthProvider>
       <ToastProvider
         // Issue #774: bound the toast viewport so bursts of messages stack
         // predictably instead of overlapping. The region is anchored below the

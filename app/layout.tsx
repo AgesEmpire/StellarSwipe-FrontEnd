@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import "./globals.css";
 import { Providers } from "./providers";
 import { Navbar } from "@/components/Navbar";
+import { AppRouterProvider } from "@/components/AppRouterProvider";
 import { PageTransitionPlaceholder } from "@/components/PageTransitionPlaceholder";
 import { RouteAnnouncer } from "@/components/RouteAnnouncer";
 import { TradeStatusBanner } from "@/components/TradeStatusBanner";
@@ -111,36 +112,43 @@ export default function RootLayout({
           {/* Wallet connection state (Freighter & Albedo) is provided app-wide
               so the navbar and any page can read the connected public key. */}
           <WalletProvider>
-            {/* Skip link — visually hidden until focused; lets keyboard users bypass nav */}
-            <a href="#main-content" className="skip-link">
-              Skip to main content
-            </a>
-            <NetworkStatusIndicator />
-            <DemoModeIndicator />
-            <RouteAnnouncer />
-            <ScrollRestoration />
-            <WebVitalsReporting />
-            <Navbar />
-            <MobileNav />
-            <PageTransitionPlaceholder />
-            {/* id="main-content" is the skip-link target; pages provide the <main> landmark */}
-            {/* #757 — Collapsible desktop navigation rail sits alongside page content */}
-            <div id="main-content" tabIndex={-1} className="outline-none flex">
-              <DesktopNavRail />
-              <div className="min-w-0 flex-1 pb-20 md:pb-0">{children}</div>
-            </div>
-            <TradeStatusBanner />
-            <TransactionFailure />
-            <DevPerfOverlay />
-            <AnalyticsDebugConsole />
-            <ComparisonTray />
-            <NotificationPermissionPrompt />
-            <PWAInstallPrompt />
-            <GuidedTourSpotlight />
-            {/* Bounded, non-overlapping toast region. Positioned below the fixed
-                navbar and above the mobile nav / primary form actions so queued
-                messages never cover navigation or submit buttons. */}
-            <ToastViewport />
+            {/* Router context (React Router v6) wraps the whole shell so the
+                navbar, nav rail, and page content share one location/route
+                state. The Next.js App Router still owns file-based routing;
+                this provider only mirrors it for client-side route awareness
+                (active link highlighting, auth guards, 404 fallback). */}
+            <AppRouterProvider>
+              {/* Skip link — visually hidden until focused; lets keyboard users bypass nav */}
+              <a href="#main-content" className="skip-link">
+                Skip to main content
+              </a>
+              <NetworkStatusIndicator />
+              <DemoModeIndicator />
+              <RouteAnnouncer />
+              <ScrollRestoration />
+              <WebVitalsReporting />
+              <Navbar />
+              <MobileNav />
+              <PageTransitionPlaceholder />
+              {/* id="main-content" is the skip-link target; pages provide the <main> landmark */}
+              {/* #757 — Collapsible desktop navigation rail sits alongside page content */}
+              <div id="main-content" tabIndex={-1} className="outline-none flex">
+                <DesktopNavRail />
+                <div className="min-w-0 flex-1 pb-20 md:pb-0">{children}</div>
+              </div>
+              <TradeStatusBanner />
+              <TransactionFailure />
+              <DevPerfOverlay />
+              <AnalyticsDebugConsole />
+              <ComparisonTray />
+              <NotificationPermissionPrompt />
+              <PWAInstallPrompt />
+              <GuidedTourSpotlight />
+              {/* Bounded, non-overlapping toast region. Positioned below the fixed
+                  navbar and above the mobile nav / primary form actions so queued
+                  messages never cover navigation or submit buttons. */}
+              <ToastViewport />
+            </AppRouterProvider>
           </WalletProvider>
         </Providers>
       </body>

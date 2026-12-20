@@ -33,6 +33,7 @@ import {
   Zap,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isNavRouteActive } from "@/lib/navRoutes";
 import { useNavRailStore } from "@/store/useNavRailStore";
 
 // ─── Nav items ───────────────────────────────────────────────────────────────
@@ -209,9 +210,7 @@ export function DesktopNavRail() {
       <nav className="flex flex-1 flex-col px-2 py-3">
         <ul role="list" className="flex flex-col gap-0.5">
           {NAV_ITEMS.map((item) => {
-            const isActive =
-              pathname === item.href ||
-              (item.href !== "/" && pathname?.startsWith(`${item.href}/`));
+            const isActive = isNavRouteActive(pathname, item.href);
             return (
               <NavRailItem
                 key={item.href}
