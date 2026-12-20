@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, ArrowDown, ChevronDown, Info } from "lucide-react";
+import { X, ArrowDown, ChevronDown, Info, ArrowUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QuoteContext, type QuoteContextData } from "@/components/trade/QuoteContext";
@@ -27,6 +27,21 @@ const TOKENS: Token[] = [
 
 const EXCHANGE_RATE = 0.094; // 1 XLM = 0.094 USDC (mock)
 
+// Mock USD prices per token, used only for the fiat input toggle (#1217).
+const USD_PRICE: Record<string, number> = {
+  XLM: 0.11,
+  USDC: 1.0,
+};
+
+const SWAP_AMOUNT_MODE_KEY = "stellarswipe:swapAmountMode";
+type AmountMode = "token" | "fiat";
+
+function readStoredAmountMode(): AmountMode {
+  if (typeof window === "undefined") return "token";
+  const stored = window.sessionStorage.getItem(SWAP_AMOUNT_MODE_KEY);
+  return stored === "fiat" ? "fiat" : "token";
+}
+
 /** Price impact thresholds for #1201. */
 export const PRICE_IMPACT_WARNING_THRESHOLD = 3; // %
 export const PRICE_IMPACT_BLOCKING_THRESHOLD = 10; // %
@@ -38,6 +53,7 @@ export const PRICE_IMPACT_BLOCKING_THRESHOLD = 10; // %
 export function estimatePriceImpact(amount: number): number {
   if (!amount || amount <= 0) return 0;
   return Math.min(25, amount / 50);
+}
 }
 
 interface TokenSwapModalProps {
@@ -51,7 +67,52 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
   const [toToken, setToToken] = React.useState<Token>(TOKENS[1]);
   const [fromAmount, setFromAmount] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  // #1217: toggle between entering the amount in token units or its USD equivalent.
+  const [amountMode, setAmountMode] = React.useState<AmountMode>("token");
+  // The raw string typed into the input, in whichever mode is active.
+  const [displayAmount, setDisplayAmount] = React.useState("");
   const [impactConfirmed, setImpactConfirmed] = React.useState(false);
+
+  React.useEffect(() => {
+    setAmountMode(readStoredAmountMode());
+  }, []);
+
+  const fromPrice = USD_PRICE[fromToken.symbol] ?? 0;
+
+  function handleDisplayAmountChange(raw: string) {
+    setDisplayAmount(raw);
+    const parsed = parseFloat(raw);
+    if (!raw || Number.isNaN(parsed)) {
+      setFromAmount("");
+      return;
+    }
+    if (amountMode === "fiat") {
+      // Convert the USD amount the user typed into native token units —
+      // the contract always receives token units, never fiat.
+      setFromAmount(fromPrice > 0 ? (parsed / fromPrice).toString() : "");
+    } else {
+      setFromAmount(raw);
+    }
+  }
+
+  function toggleAmountMode() {
+    const next: AmountMode = amountMode === "token" ? "fiat" : "token";
+    setAmountMode(next);
+    if (typeof window !== "undefined") {
+      window.sessionStorage.setItem(SWAP_AMOUNT_MODE_KEY, next);
+    }
+    // Re-express the current token amount in the new mode's units.
+    const tokenAmount = parseFloat(fromAmount);
+    if (!fromAmount || Number.isNaN(tokenAmount)) {
+      setDisplayAmount("");
+      return;
+    }
+    if (next === "fiat") {
+      setDisplayAmount((tokenAmount * fromPrice).toFixed(2));
+    } else {
+      setDisplayAmount(fromAmount);
+    }
+  }
 
   const toAmount = fromAmount
     ? (parseFloat(fromAmount) * EXCHANGE_RATE).toFixed(6)
@@ -82,6 +143,11 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
     setFromToken(toToken);
     setToToken(fromToken);
     setFromAmount(toAmount);
+    setDisplayAmount(
+      amountMode === "fiat"
+        ? (parseFloat(toAmount || "0") * (USD_PRICE[toToken.symbol] ?? 0)).toFixed(2)
+        : toAmount
+    );
   }
 
   async function handleConfirm() {
@@ -100,6 +166,7 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
   function handleOpenChange(next: boolean) {
     if (!next) {
       setFromAmount("");
+      setDisplayAmount("");
       setIsSubmitting(false);
       setImpactConfirmed(false);
     }
@@ -160,41 +227,77 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
           <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-2 sm:px-6">
             {/* From */}
             <section aria-labelledby="from-label">
-              <p
-                id="from-label"
-                className="mb-1.5 text-xs font-semibold uppercase tracking-widest text-muted-foreground"
-              >
-                You pay
-              </p>
+              <div className="mb-1.5 flex items-center justify-between">
+                <p
+                  id="from-label"
+                  className="text-xs font-semibold uppercase tracking-widest text-muted-foreground"
+                >
+                  You pay
+                </p>
+                <button
+                  type="button"
+                  onClick={toggleAmountMode}
+                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/10"
+                  aria-label="Toggle between token amount and USD amount"
+                >
+                  <ArrowUpDown className="h-3 w-3" />
+                  {amountMode === "token" ? fromToken.symbol : "USD"}
+                </button>
+              </div>
               <div className="rounded-xl border bg-muted/30 p-3 sm:p-4">
                 <div className="flex items-center gap-2">
                   <TokenChip token={fromToken} />
+                  {amountMode === "fiat" && (
+                    <span className="text-xl font-semibold text-muted-foreground">
+                      $
+                    </span>
+                  )}
                   <input
                     id="swap-amount-input"
                     type="number"
                     inputMode="decimal"
                     placeholder="0.00"
-                    value={fromAmount}
-                    onChange={(e) => setFromAmount(e.target.value)}
+                    value={displayAmount}
+                    onChange={(e) => handleDisplayAmountChange(e.target.value)}
                     className="min-w-0 flex-1 bg-transparent text-right text-2xl font-semibold outline-none placeholder:text-muted-foreground/40"
-                    aria-label={`Amount of ${fromToken.symbol} to swap`}
+                    aria-label={`Amount of ${fromToken.symbol} to swap, in ${
+                      amountMode === "fiat" ? "USD" : fromToken.symbol
+                    }`}
                   />
                 </div>
                 <div className="mt-2.5 flex items-center justify-between text-xs text-muted-foreground">
-                  <span className="font-medium">{fromToken.name}</span>
+                  <span className="font-medium">
+                    {fromToken.name}
+                    {amountMode === "fiat" && fromPrice > 0 && fromAmount && (
+                      <span className="ml-1 text-muted-foreground/70">
+                        (≈ {parseFloat(fromAmount).toFixed(6)} {fromToken.symbol})
+                      </span>
+                    )}
+                  </span>
                   <div className="flex items-center gap-1.5">
                     <span>Balance: {fromToken.balance}</span>
                     <button
                       type="button"
-                      onClick={() =>
-                        setFromAmount(fromToken.balance.replace(",", ""))
-                      }
+                      onClick={() => {
+                        const max = fromToken.balance.replace(",", "");
+                        setFromAmount(max);
+                        setDisplayAmount(
+                          amountMode === "fiat"
+                            ? (parseFloat(max) * fromPrice).toFixed(2)
+                            : max
+                        );
+                      }}
                       className="rounded px-1.5 py-0.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/10"
                     >
                       MAX
                     </button>
                   </div>
                 </div>
+                {fromPrice > 0 && (
+                  <p className="mt-1.5 text-[11px] text-muted-foreground/70">
+                    1 {fromToken.symbol} ≈ ${fromPrice.toFixed(4)} USD
+                  </p>
+                )}
               </div>
             </section>
 

@@ -7,6 +7,7 @@ import { useWallet } from "@/hooks/useWallet";
 import { useTransactionStore } from "@/store/useTransactionStore";
 import { Button } from "@/components/ui/button";
 import { WalletDropdown } from "@/components/WalletDropdown";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { PageTransition } from "@/components/PageTransition";
 import { PortfolioSummaryCards } from "@/components/PortfolioSummaryCards";
 import { OnChainConfirmationStatus } from "@/components/OnChainConfirmationStatus";
@@ -17,6 +18,7 @@ import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { SignalCard } from "@/components/SignalCard";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { PortfolioErrorBoundary } from "@/components/PortfolioErrorBoundary";
+import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 import { SignalFeedErrorBoundary } from "@/components/signal/SignalFeedErrorBoundary";
 import { useFocusReturn } from "@/hooks/useFocusReturn";
 import { PrivacyToggle } from "@/components/PrivacyToggle";
@@ -205,6 +207,7 @@ export function AppShell({ children }: AppShellProps) {
             <p className="hidden text-sm font-mono text-foreground-muted sm:block">
               {publicKey?.slice(0, 8)}...{publicKey?.slice(-8)}
             </p>
+            <LanguageSwitcher />
             <PrivacyToggle size="sm" />
             <RestartWalkthroughButton />
             <WalletDropdown />
@@ -271,7 +274,9 @@ export function AppShell({ children }: AppShellProps) {
               </div>
 
               <div className="w-full">
-                <TransactionActivityFeed />
+                <RouteErrorBoundary featureName="Transaction history">
+                  <TransactionActivityFeed />
+                </RouteErrorBoundary>
               </div>
             </div>
             {/* Right Column: Dashboard widgets */}
@@ -281,15 +286,17 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         </div>
 
-        <TradeModal
-          open={modalOpen}
-          onClose={handleCloseTradeModal}
-          initialDraft={recoveredDraft}
-          onQuoteRefresh={async () => marketPrice}
-          marketPrice={marketPrice}
-          walletBalance={250}
-          portfolioBalance={portfolioBalance}
-        />
+        <RouteErrorBoundary featureName="Swap">
+          <TradeModal
+            open={modalOpen}
+            onClose={handleCloseTradeModal}
+            initialDraft={recoveredDraft}
+            onQuoteRefresh={async () => marketPrice}
+            marketPrice={marketPrice}
+            walletBalance={250}
+            portfolioBalance={portfolioBalance}
+          />
+        </RouteErrorBoundary>
       </main>
     </PageTransition>
   );

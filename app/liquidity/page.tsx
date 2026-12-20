@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 
 interface PoolReserves {
   tokenA: number;
@@ -37,7 +38,7 @@ function format(value: number, decimals = 4): string {
   return value.toLocaleString(undefined, { maximumFractionDigits: decimals });
 }
 
-export default function LiquidityPage() {
+function LiquidityPoolList() {
   const [tab, setTab] = useState<"deposit" | "withdraw">("deposit");
   const [amountA, setAmountA] = useState("");
   const [amountB, setAmountB] = useState("");
@@ -294,5 +295,13 @@ export default function LiquidityPage() {
         ))}
       </div>
     </div>
+  );
+}
+
+export default function LiquidityPage() {
+  return (
+    <RouteErrorBoundary featureName="Liquidity pools">
+      <LiquidityPoolList />
+    </RouteErrorBoundary>
   );
 }
