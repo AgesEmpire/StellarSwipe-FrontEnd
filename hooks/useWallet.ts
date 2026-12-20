@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useToast } from '@/hooks/useToast';
 
 export type WalletType = 'freighter' | 'albedo';
 
@@ -91,6 +92,7 @@ async function connectAlbedo(): Promise<string> {
 }
 
 export function useWallet() {
+  const toast = useToast();
   const [state, setState] = useState<WalletState>({
     connected: false,
     publicKey: null,
@@ -124,6 +126,7 @@ export function useWallet() {
         error: null,
         connecting: false,
       });
+      toast.success(`Wallet connected: ${truncateKey(publicKey)}`);
       return publicKey;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to connect wallet.';
@@ -134,9 +137,10 @@ export function useWallet() {
         error: message,
         connecting: false,
       });
+      toast.error(message);
       return null;
     }
-  }, []);
+  }, [toast]);
 
   const disconnect = useCallback(() => {
     writePersisted(null);
@@ -147,7 +151,8 @@ export function useWallet() {
       error: null,
       connecting: false,
     });
-  }, []);
+    toast.info('Wallet disconnected.');
+  }, [toast]);
 
   const clearError = useCallback(() => {
     setState((prev) => ({ ...prev, error: null }));

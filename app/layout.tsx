@@ -137,9 +137,9 @@ export default function RootLayout({
             <NotificationPermissionPrompt />
             <PWAInstallPrompt />
             <GuidedTourSpotlight />
-            {/* Bounded, non-overlapping toast region. Positioned below the fixed
-                navbar and above the mobile nav / primary form actions so queued
-                messages never cover navigation or submit buttons. */}
+            {/* Single global toast viewport (bottom-right, max 3 visible, older
+                toasts queued). Mounted once here inside the provider tree so no
+                page or component renders a duplicate toast renderer. */}
             <ToastViewport />
           </WalletProvider>
         </Providers>

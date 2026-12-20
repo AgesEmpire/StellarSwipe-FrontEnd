@@ -13,6 +13,7 @@ import type {
   GetSubscriptionsParams,
 } from "./api-types.generated";
 import type { SignalRevisionField } from "./signalRevisions";
+import { toast } from "./toast";
 
 export class NetworkError extends Error {
   constructor() {
@@ -68,9 +69,15 @@ async function apiFetch<T>(url: string, signal?: AbortSignal): Promise<T> {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw error;
     }
-    throw new NetworkError();
+    const networkError = new NetworkError();
+    toast.error(networkError.message);
+    throw networkError;
   }
-  if (!res.ok) throw new ServerError(res.status);
+  if (!res.ok) {
+    const serverError = new ServerError(res.status);
+    toast.error(serverError.message);
+    throw serverError;
+  }
   return res.json() as Promise<T>;
 }
 

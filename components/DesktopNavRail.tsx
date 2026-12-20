@@ -30,6 +30,7 @@ import {
   Users,
   Calculator,
   Settings,
+  Star,
   Zap,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -61,6 +62,11 @@ const NAV_ITEMS: NavItem[] = [
     href: "/bookmarks",
     label: "Bookmarks",
     icon: <Bookmark size={18} aria-hidden="true" />,
+  },
+  {
+    href: "/watchlist",
+    label: "Watchlist",
+    icon: <Star size={18} aria-hidden="true" />,
   },
   {
     href: "/compare",
