@@ -1,0 +1,25 @@
+{
+  "name": "StellarSwipe",
+  "short_name": "StellarSwipe",
+  "description": "Stellar-powered swipe app — discover top signal providers, trade tokens, and track performance on the Stellar network.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "/badge-icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/badge-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
