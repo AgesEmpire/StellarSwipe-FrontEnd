@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { X, CheckCircle, AlertCircle, Info } from "lucide-react";
+import { X, CheckCircle, AlertCircle, AlertTriangle, Info } from "lucide-react";
 import { useToastStore, type ToastMessage, type ToastTone } from "@/store/useToastStore";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +13,10 @@ const TONE_CONFIG: Record<ToastTone, { icon: React.ElementType; className: strin
   error: {
     icon: AlertCircle,
     className: "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300",
+  },
+  warning: {
+    icon: AlertTriangle,
+    className: "border-yellow-500/30 bg-yellow-500/10 text-yellow-700 dark:text-yellow-300",
   },
   info: {
     icon: Info,
@@ -89,8 +93,11 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
   );
 }
 
+const MAX_VISIBLE_TOASTS = 3;
+
 export function ToastContainer() {
   const toasts = useToastStore((s) => s.toasts);
+  const visibleToasts = toasts.slice(0, MAX_VISIBLE_TOASTS);
 
   return (
     <div
@@ -98,7 +105,7 @@ export function ToastContainer() {
       aria-label="Notifications"
       className="fixed bottom-4 right-4 z-50 flex flex-col-reverse gap-2"
     >
-      {toasts.map((t) => (
+      {visibleToasts.map((t) => (
         <ToastItem key={t.id} toast={t} />
       ))}
     </div>

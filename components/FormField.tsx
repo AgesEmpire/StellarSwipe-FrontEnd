@@ -3,12 +3,17 @@
 import {
   ChangeEvent,
   FocusEvent,
+  ReactNode,
+  cloneElement,
+  isValidElement,
   useCallback,
   useId,
   useMemo,
   useState,
 } from "react";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { Input } from "./Input";
+import { Textarea } from "./Textarea";
 
 type ValidateFn = (value: string) => string | null;
 
@@ -88,14 +93,24 @@ interface SelectOption {
   value: string;
 }
 
+type FieldType =
+  | "text"
+  | "email"
+  | "password"
+  | "number"
+  | "select"
+  | "date"
+  | "textarea";
+
 interface FormFieldProps {
   label: string;
   name: string;
-  type?: "text" | "email" | "password" | "number" | "select" | "date";
+  type?: FieldType;
   required?: boolean;
   validate?: ValidateFn;
   error?: string;
   value?: string;
+  defaultValue?: string;
   onChange?: (value: string) => void;
   onBlur?: () => void;
   options?: SelectOption[];
@@ -106,6 +121,18 @@ interface FormFieldProps {
   helperText?: string;
   /** Show a success indicator once the field is touched, has a value, and passes validation. */
   showSuccess?: boolean;
+  /** Optional custom control. Receives the generated id and ARIA wiring. */
+  children?: ReactNode;
+}
+
+interface ControlAriaProps {
+  id: string;
+  name: string;
+  required: boolean;
+  disabled: boolean;
+  "aria-invalid": boolean;
+  "aria-describedby"?: string;
+  "aria-required"?: boolean;
 }
 
 export function FormField({
@@ -115,7 +142,8 @@ export function FormField({
   required = false,
   validate: validateFn,
   error: externalError,
-  value = "",
+  value,
+  defaultValue = "",
   onChange,
   onBlur,
   options = [],
@@ -124,47 +152,130 @@ export function FormField({
   className = "",
   helperText,
   showSuccess = true,
+  children,
 }: FormFieldProps) {
   const [internalError, setInternalError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
+  const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue);
   const fieldId = useId();
   const errorId = `${fieldId}-error`;
   const helperId = `${fieldId}-helper`;
 
+  const isControlled = value !== undefined;
+  const currentValue = isControlled ? value : uncontrolledValue;
+
   const error = externalError ?? internalError;
-  const isValid = showSuccess && touched && !!value && !error;
+  const isValid = showSuccess && touched && !!currentValue && !error;
 
   const handleChange = useCallback(
-    (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
       const newValue = e.target.value;
+      if (!isControlled) {
+        setUncontrolledValue(newValue);
+      }
       onChange?.(newValue);
       if (touched && validateFn) {
         const err = validateFn(newValue);
         setInternalError(err);
       }
     },
-    [onChange, validateFn, touched]
+    [isControlled, onChange, validateFn, touched]
   );
 
   const handleBlur = useCallback(
-    (_e: FocusEvent<HTMLInputElement | HTMLSelectElement>) => {
+    (_e: FocusEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
       setTouched(true);
       if (validateFn) {
-        const err = validateFn(value);
+        const err = validateFn(currentValue);
         setInternalError(err);
       }
       onBlur?.();
     },
-    [value, validateFn, onBlur]
+    [currentValue, validateFn, onBlur]
   );
 
-  const inputClasses = `w-full rounded-lg border bg-transparent px-3 py-2 pr-8 text-sm outline-none transition-colors ${
-    error
-      ? "border-destructive focus:ring-1 focus:ring-destructive"
-      : isValid
-      ? "border-emerald-500/60 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40"
-      : "border-border focus:border-foreground focus:ring-1 focus:ring-foreground/20"
-  } ${disabled ? "opacity-50 cursor-not-allowed" : ""}`;
+  const describedBy = error ? errorId : helperText ? helperId : undefined;
+
+  const ariaProps: ControlAriaProps = {
+    id: fieldId,
+    name,
+    required,
+    disabled,
+    "aria-invalid": !!error,
+    "aria-describedby": describedBy,
+    "aria-required": required || undefined,
+  };
+
+  const renderControl = () => {
+    if (children) {
+      if (!isValidElement(children)) {
+        return children;
+      }
+      return cloneElement(
+        children as React.ReactElement<Record<string, unknown>>,
+        {
+          ...ariaProps,
+          ...(children.props as Record<string, unknown>),
+        }
+      );
+    }
+
+    if (type === "select") {
+      return (
+        <select
+          {...ariaProps}
+          value={currentValue}
+          onChange={handleChange}
+          onBlur={handleBlur}
+          className={`w-full rounded-lg border bg-transparent px-3 py-2 pr-8 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 ${
+            error
+              ? "border-destructive focus-visible:ring-destructive"
+              : isValid
+              ? "border-emerald-500/60 focus-visible:ring-emerald-500/40"
+              : "border-border focus-visible:ring-foreground/30"
+          } ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
+        >
+          {placeholder && (
+            <option value="" disabled>
+              {placeholder}
+            </option>
+          )}
+          {options.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      );
+    }
+
+    if (type === "textarea") {
+      return (
+        <Textarea
+          {...ariaProps}
+          value={currentValue}
+          onChange={handleChange}
+          onBlur={handleBlur}
+          placeholder={placeholder}
+          error={error ?? undefined}
+          showSuccess={isValid}
+        />
+      );
+    }
+
+    return (
+      <Input
+        {...ariaProps}
+        type={type}
+        value={currentValue}
+        onChange={handleChange}
+        onBlur={handleBlur}
+        placeholder={placeholder}
+        error={error ?? undefined}
+        showSuccess={isValid}
+      />
+    );
+  };
 
   return (
     <div className={`space-y-1.5 ${className}`}>
@@ -181,48 +292,9 @@ export function FormField({
       </label>
 
       <div className="relative">
-        {type === "select" ? (
-          <select
-            id={fieldId}
-            name={name}
-            value={value}
-            onChange={handleChange}
-            onBlur={handleBlur}
-            disabled={disabled}
-            required={required}
-            aria-invalid={!!error}
-            aria-describedby={error ? errorId : helperText ? helperId : undefined}
-            className={inputClasses}
-          >
-            {placeholder && (
-              <option value="" disabled>
-                {placeholder}
-              </option>
-            )}
-            {options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <input
-            id={fieldId}
-            name={name}
-            type={type}
-            value={value}
-            onChange={handleChange}
-            onBlur={handleBlur}
-            disabled={disabled}
-            required={required}
-            placeholder={placeholder}
-            aria-invalid={!!error}
-            aria-describedby={error ? errorId : helperText ? helperId : undefined}
-            className={inputClasses}
-          />
-        )}
+        {renderControl()}
 
-        {isValid && (
+        {isValid && !children && (
           <CheckCircle2
             size={14}
             aria-hidden="true"

@@ -93,6 +93,8 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
   const layout = useFeedDensityStore((s) => s.layout);
   const pruneExpiredSnoozes = useSnoozeStore((state) => state.pruneExpired);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  // "ALL" is the unfiltered deck, so it sends no `action` param.
+  const serverAction = direction === "ALL" ? undefined : direction;
   const { addView } = useRecentlyViewedStore();
   // #1089: boundary between signals seen on a previous visit and new ones.
   const lastVisitAt = useFeedVisitStore((s) => s.lastVisitAt);
@@ -134,7 +136,8 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
     Error,
     InfiniteData<SignalResponse, number>
   >({
-    queryKey: ["signals"],
+    // Direction is applied server-side, so changing it refetches the deck.
+    queryKey: ["signals", { action: serverAction }],
     queryFn: async ({ pageParam = 1, signal }) => {
       // Use fetchSignals so absolute base URL is prepended correctly for MSW testing environments.
       // Forwarding `signal` lets React Query actually cancel the in-flight
@@ -143,6 +146,7 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
       return fetchSignals({
         page: pageParam as number,
         pageSize: PAGE_SIZE,
+        action: serverAction,
         signal,
       }) as Promise<SignalResponse>;
     },
@@ -150,13 +154,15 @@ export function SignalFeed({ initialData }: SignalFeedProps = {}) {
     initialPageParam: 1,
     staleTime: queryOptions.signal.staleTime,
     placeholderData: (prev) => prev,
-    // Seed the cache with the server-fetched first page so no client waterfall occurs
-    ...(initialData && {
-      initialData: {
-        pages: [initialData],
-        pageParams: [1],
-      },
-    }),
+    // Seed the cache with the server-fetched first page so no client waterfall occurs.
+    // Only valid for the unfiltered deck — the server page is unfiltered.
+    ...(initialData &&
+      !serverAction && {
+        initialData: {
+          pages: [initialData],
+          pageParams: [1],
+        },
+      }),
   });
 
   const allSignals = useMemo<Signal[]>(

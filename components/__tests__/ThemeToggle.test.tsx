@@ -193,16 +193,16 @@ describe("prefers-color-scheme fallback", () => {
   function mockMatchMedia(prefersDark: boolean) {
     Object.defineProperty(window, "matchMedia", {
       writable: true,
-      value: jest.fn().mockImplementation((query: string) => ({
+      value: (query: string) => ({
         matches: query === "(prefers-color-scheme: dark)" ? prefersDark : false,
         media: query,
         onchange: null,
-        addListener: jest.fn(),
-        removeListener: jest.fn(),
-        addEventListener: jest.fn(),
-        removeEventListener: jest.fn(),
-        dispatchEvent: jest.fn(),
-      })),
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => {},
+      }),
     });
   }
 

@@ -70,9 +70,17 @@ export function useFocusTrap({ isActive, initialFocus, onEscape }: UseFocusTrapO
       ).filter((el) => !el.closest("[hidden]") && el.offsetParent !== null);
 
     // Move focus to the designated initial element (or first focusable).
+    // If the container itself is focusable (e.g. a nav drawer with
+    // tabIndex={-1}) and has no focusable children yet, fall back to it so
+    // focus never escapes to the background.
     const focusInitial = () => {
       const elements = getFocusableElements();
-      if (elements.length === 0) return;
+      if (elements.length === 0) {
+        if (container.tabIndex >= 0 || container.hasAttribute("tabindex")) {
+          container.focus({ preventScroll: true });
+        }
+        return;
+      }
       const target = initialFocus
         ? container.querySelector<HTMLElement>(initialFocus) ?? elements[0]
         : elements[0];
@@ -107,7 +115,15 @@ export function useFocusTrap({ isActive, initialFocus, onEscape }: UseFocusTrapO
       if (e.key !== "Tab") return;
 
       const elements = getFocusableElements();
-      if (elements.length === 0) return;
+      if (elements.length === 0) {
+        // Nothing focusable inside: keep focus on the container itself so
+        // Tab does not move focus into the inert background.
+        if (isTopOverlay(container)) {
+          e.preventDefault();
+          container.focus({ preventScroll: true });
+        }
+        return;
+      }
 
       const first = elements[0];
       const last = elements[elements.length - 1];
@@ -148,9 +164,16 @@ export function useFocusTrap({ isActive, initialFocus, onEscape }: UseFocusTrapO
       // popOverlay restores focus to the trigger captured at push time (#764).
       popOverlay(container);
 
-      // Fallback: if overlayManager didn't restore focus (e.g. test env),
-      // restore manually from our local capture.
-      if (document.activeElement === document.body || document.activeElement === null) {
+      // Fallback: if overlayManager didn't restore focus (e.g. test env, or
+      // the trigger was re-rendered such as a hamburger button whose icon
+      // swapped), restore manually from our local capture.
+      const active = document.activeElement;
+      const focusLost =
+        active === document.body ||
+        active === null ||
+        active === container ||
+        !document.contains(active);
+      if (focusLost) {
         const prev = previousActiveElement.current;
         if (prev instanceof HTMLElement && document.contains(prev)) {
           prev.focus({ preventScroll: true });

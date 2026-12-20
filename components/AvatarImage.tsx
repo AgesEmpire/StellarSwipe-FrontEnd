@@ -26,6 +26,17 @@ interface AvatarImageProps {
   priority?: boolean;
   /** next/image quality value (1–100). Defaults to 75. */
   quality?: number;
+  /**
+   * Override the accessible alt text. Useful when the avatar sits inside a
+   * labelled control (e.g. the navbar user menu trigger) where the surrounding
+   * label already conveys the owner's name — pass "" to mark it decorative.
+   */
+  alt?: string;
+  /**
+   * Mark the avatar as purely decorative (aria-hidden, empty alt). Implied
+   * automatically when `name` is empty.
+   */
+  decorative?: boolean;
 }
 
 /**
@@ -44,6 +55,8 @@ export function AvatarImage({
   className,
   quality = 75,
   priority = false,
+  alt,
+  decorative = false,
 }: AvatarImageProps) {
   // #436: only allowlisted hosts may be optimised by next/image; anything else
   // (arbitrary user-supplied URL) falls back to the initials avatar.
@@ -58,11 +71,18 @@ export function AvatarImage({
     setStatus(safeSrc ? "loading" : "error");
   }, [safeSrc]);
 
-  const isDecorative = name === "";
+  const isDecorative = decorative || name === "";
   const initials = deriveInitials(name);
   const bgColor = deriveHslColor(name);
 
-  const sizePx = size;
+  // Clamp to a sane range so the avatar never collapses or blows up the layout.
+  const sizePx = Math.max(16, Math.round(size));
+
+  const resolvedAlt = isDecorative
+    ? ""
+    : alt !== undefined
+      ? alt
+      : `${name} avatar`;
 
   return (
     <span
@@ -85,7 +105,7 @@ export function AvatarImage({
       {safeSrc && status !== "error" && (
         <Image
           src={safeSrc}
-          alt={isDecorative ? "" : `${name} avatar`}
+          alt={resolvedAlt}
           width={sizePx}
           height={sizePx}
           quality={quality}
