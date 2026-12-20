@@ -57,6 +57,31 @@ type ActivityEntry = {
 };
 
 /**
+ * A take-profit target attached to an individual copied position.
+ * The target is a user-defined threshold only; it is never an executed exit.
+ */
+type TakeProfitTarget = {
+  kind: "price" | "return";
+  value: number;
+  active: boolean;
+};
+
+/**
+ * Validates a take-profit target before it is saved or shown as active.
+ * Returns the normalized target, or null when the input is invalid.
+ */
+function validateTakeProfitTarget(input: unknown): TakeProfitTarget | null {
+  if (!input || typeof input !== "object") return null;
+  const { kind, value } = input as { kind?: unknown; value?: unknown };
+  if (kind !== "price" && kind !== "return") return null;
+  const numeric = typeof value === "string" ? Number(value) : value;
+  if (typeof numeric !== "number" || !Number.isFinite(numeric) || numeric <= 0) {
+    return null;
+  }
+  return { kind, value: numeric, active: true };
+}
+
+/**
  * Human-readable explanation for why an automated copy was skipped.
  * `reason` is always present; `setting` names the relevant setting when known.
  * Unknown/indeterminate outcomes are reported as `status: "unknown"` rather
@@ -256,6 +281,21 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Validate an optional take-profit target before it can be shown as active.
+  const rawTarget = (order as { takeProfitTarget?: unknown }).takeProfitTarget;
+  let takeProfitTarget: TakeProfitTarget | null = null;
+  if (rawTarget !== undefined && rawTarget !== null) {
+    takeProfitTarget = validateTakeProfitTarget(rawTarget);
+    if (!takeProfitTarget) {
+      return rejectResponse(
+        rejectTrade(
+          TRADE_ERROR_CODES.INVALID_REQUEST,
+          "Take-profit target must be a positive price or return threshold."
+        )
+      );
+    }
+  }
+
   // Validate the editable per-trade maximum copy amount.
   const maxCopyAmount = resolveMaxCopyAmount(
     (order as { maxCopyAmount?: unknown }).maxCopyAmount
@@ -297,6 +337,7 @@ export async function POST(req: NextRequest) {
     {
       ok: true,
       preview: buildBalancePreview(normalizedOrder, availableBalance),
+      takeProfitTarget,
       maxCopyAmount,
       exceedsMaxCopyAmount,
       precision: {
@@ -371,4 +412,20 @@ export async function GET(req: NextRequest) {
 
 
 
-/* … truncated 2228 chars — edit only what you need near the top … */
+  const records = Array.isArray(payload._embedded?.records) ? payload._embedded!.records! : [];
+  const entries = records
+    .map((record) => toActivityEntry(record as HorizonTransaction))
+    .filter((entry): entry is ActivityEntry => entry !== null);
+
+  const lastRecord = records[records.length - 1] as HorizonTransaction | undefined;
+
+  return NextResponse.json(
+    {
+      entries,
+      nextCursor: lastRecord?.paging_token ?? null,
+      hasMore: records.length === limit,
+    },
+    { status: 200 }
+  );
+}
+
