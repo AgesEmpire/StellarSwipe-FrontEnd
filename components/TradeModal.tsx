@@ -8,6 +8,9 @@ import { useDemoModeStore } from "@/store/useDemoModeStore";
 import { usePositionLimitStore } from "@/store/usePositionLimitStore";
 import { FeeDisclosurePanel } from "@/components/FeeDisclosurePanel";
 import { SlippageWarning } from "@/components/SlippageWarning";
+import { TransactionMemoEditor } from "@/components/trade/TransactionMemoEditor";
+import type { Memo } from "@stellar/stellar-sdk";
+import { EMPTY_MEMO_DRAFT, validateTransactionMemo, type MemoDraft } from "@/lib/trade/transactionMemo";
 import { usePriceFormat } from "@/hooks/usePriceFormat";
 import {
   clearTradeDraft,
@@ -28,6 +31,8 @@ interface TradeModalProps {
   open: boolean;
   onClose: () => void;
   onConfirm?: (details: PositionDetails) => void;
+  /** Only provide this for paths that attach the supplied SDK memo before signing. */
+  submitWithMemo?: (details: PositionDetails, memo: Memo) => Promise<void>;
   walletBalance?: number;
   marketPrice?: number;
   portfolioBalance?: number;
@@ -37,13 +42,7 @@ interface TradeModalProps {
   onQuoteRefresh?: () => Promise<number | null | undefined> | number | null | undefined;
 }
 
-const mockBuildTx = (order: object) =>
-  new Promise<void>((res) =>
-    setTimeout(() => {
-      console.log("tx built", order);
-      res();
-    }, 800)
-  );
+const mockBuildTx = () => new Promise<void>((resolve) => setTimeout(resolve, 800));
 
 function validateField(value: string, label: string): string {
   if (!value.trim()) return `${label} is required`;
@@ -57,6 +56,7 @@ export function TradeModal({
   open,
   onClose,
   onConfirm,
+  submitWithMemo,
   walletBalance = 250,
   marketPrice = 0.4821,
   portfolioBalance = 0,
@@ -77,9 +77,14 @@ export function TradeModal({
   const [quoteUpdatedAt, setQuoteUpdatedAt] = useState(() => Date.now());
   const [refreshingQuote, setRefreshingQuote] = useState(false);
   const [quoteError, setQuoteError] = useState("");
+  const [memoDraft, setMemoDraft] = useState<MemoDraft>(EMPTY_MEMO_DRAFT);
+  const [memoReviewed, setMemoReviewed] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const hadDraftInputRef = useRef(false);
   const quoteExpired = isQuoteExpired(quoteUpdatedAt);
   const { isDemoMode } = useDemoModeStore();
+  const memoSubmit = !isDemoMode ? submitWithMemo : undefined;
+  const memoResult = memoSubmit ? validateTransactionMemo(memoDraft) : null;
   const { enabled: positionLimitEnabled, percentage: positionLimitPercentage } =
     usePositionLimitStore();
   const fmt = usePriceFormat();
@@ -135,6 +140,9 @@ export function TradeModal({
   useEffect(() => {
     if (!open) {
       hadDraftInputRef.current = false;
+      setMemoDraft(EMPTY_MEMO_DRAFT);
+      setMemoReviewed(false);
+      setSubmitError("");
       return;
     }
 
@@ -199,7 +207,7 @@ export function TradeModal({
 
       // Enter shortcut to confirm — only when focus is NOT on a button/link/input
       // (those elements handle Enter natively)
-      if (e.key === "Enter" && !disabled) {
+      if (e.key === "Enter" && !disabled && !memoSubmit) {
         const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
         const role = (e.target as HTMLElement)?.getAttribute("role");
         const isInteractive =
@@ -220,10 +228,18 @@ export function TradeModal({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, disabled, onClose]);
+  }, [open, disabled, onClose, memoSubmit]);
 
   const handleConfirm = useCallback(async () => {
     if (disabled) return;
+
+    const memo = memoSubmit ? validateTransactionMemo(memoDraft) : null;
+    if (memo && "error" in memo) return;
+    if (memo && !memoReviewed) {
+      setMemoReviewed(true);
+      setSubmitError("");
+      return;
+    }
 
     let effectiveMarketPrice = quotePrice;
     let effectivePrice =
@@ -260,25 +276,40 @@ export function TradeModal({
     }
 
     setSubmitting(true);
-    await mockBuildTx({ type, price: effectivePrice, amount, stopLoss, positionLimit });
-    setSubmitting(false);
+    setSubmitError("");
+    const details = { amount, price: effectivePrice, orderType: type };
+    try {
+      if (memoSubmit && memo && "memo" in memo) {
+        await memoSubmit(details, memo.memo);
+      } else {
+        await mockBuildTx();
+      }
+    } catch {
+      setSubmitError("The transaction could not be submitted. Your draft is ready to retry.");
+      return;
+    } finally {
+      setSubmitting(false);
+    }
     clearTradeDraft();
-    onConfirm
-      ? onConfirm({ amount, price: effectivePrice, orderType: type })
-      : onClose();
+    setMemoDraft(EMPTY_MEMO_DRAFT);
+    setMemoReviewed(false);
+    if (memoSubmit) onClose();
+    else if (onConfirm) onConfirm(details);
+    else onClose();
   }, [
     type,
     quotePrice,
     quoteUpdatedAt,
     limitPrice,
     amount,
-    stopLoss,
-    positionLimit,
     onClose,
     onConfirm,
     disabled,
     onQuoteRefresh,
     marketPrice,
+    memoDraft,
+    memoReviewed,
+    memoSubmit,
   ]);
 
   // Announce order-type changes to screen readers via live region
@@ -662,11 +693,27 @@ export function TradeModal({
               onCancel={onClose}
             />
 
+            {memoSubmit && memoResult && (
+              <TransactionMemoEditor
+                draft={memoDraft}
+                onChange={(draft) => {
+                  setMemoDraft(draft);
+                  setMemoReviewed(false);
+                  setSubmitError("");
+                }}
+                review={memoReviewed && "display" in memoResult ? memoResult.display : undefined}
+                onEdit={() => setMemoReviewed(false)}
+                error={"error" in memoResult ? memoResult.error : undefined}
+                busy={submitting || refreshingQuote}
+              />
+            )}
+            {submitError && <p role="alert" className="mt-3 text-sm text-destructive">{submitError}</p>}
+
             {/* Confirm button */}
             <button
               onClick={handleConfirm}
-              disabled={disabled}
-              aria-disabled={disabled}
+              disabled={disabled || Boolean(memoResult && "error" in memoResult)}
+              aria-disabled={disabled || Boolean(memoResult && "error" in memoResult)}
               aria-describedby="confirm-button-help"
               aria-busy={submitting || refreshingQuote}
               className={`mt-4 w-full rounded-xl py-3 text-sm font-semibold transition-all
@@ -683,6 +730,8 @@ export function TradeModal({
                 ? "Submitting…"
                 : refreshingQuote
                 ? "Refreshing quote…"
+                : memoSubmit && !memoReviewed
+                ? "Review transaction memo"
                 : `Confirm ${type === "LIMIT" ? "Limit" : "Market"} Order`}
             </button>
             <span id="confirm-button-help" className="sr-only">

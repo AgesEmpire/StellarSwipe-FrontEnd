@@ -30,11 +30,17 @@ export function RecentlyViewedStrip() {
   if (recentlyViewedIds.length === 0) return null;
 
   return (
-    <div className="mb-8 space-y-3 animate-in fade-in slide-in-from-top-4 duration-500">
+    <section
+      aria-labelledby="recently-viewed-heading"
+      className="mb-8 space-y-3 animate-in fade-in slide-in-from-top-4 duration-500"
+    >
       <div className="flex items-center justify-between px-1">
         <div className="flex items-center gap-2 text-slate-400">
-          <History size={14} className="text-sky-400" />
-          <h3 className="text-xs font-bold uppercase tracking-widest">
+          <History size={14} className="text-sky-400" aria-hidden="true" />
+          <h3
+            id="recently-viewed-heading"
+            className="text-xs font-bold uppercase tracking-widest"
+          >
             Recently Viewed
           </h3>
         </div>
@@ -42,6 +48,7 @@ export function RecentlyViewedStrip() {
           variant="ghost"
           size="sm"
           onClick={clearHistory}
+          aria-label="Clear recently viewed history"
           className="h-6 px-2 text-[10px] text-slate-500 hover:text-red-400 hover:bg-red-400/10"
         >
           Clear History
@@ -58,11 +65,20 @@ export function RecentlyViewedStrip() {
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.5 }}
-                className="group relative w-48 rounded-2xl border border-white/5 bg-slate-900/40 p-3 transition-all hover:border-sky-500/30 hover:bg-slate-900/60 cursor-pointer"
+                role="button"
+                tabIndex={0}
+                aria-label={`${signal.ticker}, ${signal.action} signal, ${signal.confidence}% confidence. Select to bring to front.`}
+                className="group relative w-48 rounded-2xl border border-white/5 bg-slate-900/40 p-3 transition-all hover:border-sky-500/30 hover:bg-slate-900/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                 onClick={() => {
                   // Re-trigger view to move it to front
                   addView(signal.id);
                   // Optionally scroll to it in the feed if possible
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    addView(signal.id);
+                  }
                 }}
               >
                 <div className="flex items-center justify-between mb-2">
@@ -92,6 +108,7 @@ export function RecentlyViewedStrip() {
                   </div>
                   <ChevronRight
                     size={12}
+                    aria-hidden="true"
                     className="text-slate-600 group-hover:text-sky-400 transition-colors"
                   />
                 </div>
@@ -108,6 +125,6 @@ export function RecentlyViewedStrip() {
             )}
         </div>
       </div>
-    </div>
+    </section>
   );
 }
