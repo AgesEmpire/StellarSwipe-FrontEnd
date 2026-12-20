@@ -285,6 +285,27 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Guard: the selected asset's network must match the connected wallet network.
+  const assetNetwork = (order as { assetNetwork?: unknown }).assetNetwork;
+  const walletNetwork = (order as { walletNetwork?: unknown }).walletNetwork;
+  if (
+    typeof assetNetwork === "string" &&
+    typeof walletNetwork === "string" &&
+    assetNetwork.toUpperCase() !== walletNetwork.toUpperCase()
+  ) {
+    return NextResponse.json(
+      {
+        code: TRADE_ERROR_CODES.NETWORK_MISMATCH,
+        message: `This asset is on ${assetNetwork}, but your wallet is connected to ${walletNetwork}. Switch networks or cancel to continue.`,
+        networkMismatch: true,
+        assetNetwork,
+        walletNetwork,
+        actions: ["switch", "cancel"],
+      },
+      { status: 409 }
+    );
+  }
+
   // Validate an optional take-profit target before it can be shown as active.
   const rawTarget = (order as { takeProfitTarget?: unknown }).takeProfitTarget;
   let takeProfitTarget: TakeProfitTarget | null = null;
@@ -310,6 +331,8 @@ export async function POST(req: NextRequest) {
         TRADE_ERROR_CODES.INVALID_REQUEST,
         `maxCopyAmount must be a positive number between ${MIN_MAX_COPY_AMOUNT} and ${MAX_MAX_COPY_AMOUNT}.`
       )
+    );
+  }
     );
   }
 
