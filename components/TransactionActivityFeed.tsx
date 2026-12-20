@@ -51,7 +51,7 @@ import { PrivateValue } from "@/components/PrivateValue";
 import { JournalReminderChip } from "@/components/JournalReminderChip";
 import { JournalReminderDialog } from "@/components/JournalReminderDialog";
 import { JournalRevisionCompare } from "@/components/JournalRevisionCompare";
-import { downloadJournalExport } from "@/lib/journalExport";
+import { downloadJournalExport, downloadJournalExportCsv } from "@/lib/journalExport";
 
 const TYPE_OPTIONS = [
   { label: "All", value: "ALL" },
@@ -176,6 +176,12 @@ const OVERSCAN = 3;
  * Wire this up to your pagination / infinite-query hook via `onLoadMore`.
  */
 const LOAD_MORE_THRESHOLD = 300;
+
+/**
+ * Infinite-scroll batch size (#1200): the initial batch and every
+ * subsequent batch loaded as the user scrolls near the bottom.
+ */
+const FEED_PAGE_SIZE = 20;
 
 /**
  * Virtualized height of the list container.
@@ -396,6 +402,46 @@ export function TransactionActivityFeed() {
     searchTerms,
   ]);
 
+  // ── Infinite scroll pagination (#1200) ──────────────────────────────────
+  // Only the first `visibleCount` of the filtered/sorted records are
+  // rendered. Scrolling near the bottom (via VirtualizedList's
+  // onEndReached) loads the next batch. Changing filters/sort resets back
+  // to the first page since the underlying result set changed.
+  const [visibleCount, setVisibleCount] = useState(FEED_PAGE_SIZE);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+
+  useEffect(() => {
+    setVisibleCount(FEED_PAGE_SIZE);
+  }, [
+    showArchived,
+    typeFilter,
+    statusFilter,
+    assetFilter,
+    walletFilter,
+    dateFrom,
+    dateTo,
+    sortOrder,
+    tagFilters,
+    incompleteOnly,
+    searchTerms,
+  ]);
+
+  const paginated = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
+  const hasMore = visibleCount < filtered.length;
+
+  const handleLoadMore = useCallback(() => {
+    if (isLoadingMore || !hasMore) return;
+    setIsLoadingMore(true);
+    // Simulates the latency of fetching the next batch from the backend.
+    setTimeout(() => {
+      setVisibleCount((prev) => Math.min(prev + FEED_PAGE_SIZE, filtered.length));
+      setIsLoadingMore(false);
+    }, 250);
+  }, [isLoadingMore, hasMore, filtered.length]);
+
   // Drop selections that are no longer visible so bulk actions never touch
   // rows the user cannot see.
   useEffect(() => {
@@ -584,6 +630,41 @@ export function TransactionActivityFeed() {
     );
   }, [history, selectedIds]);
 
+  // Exports exactly the selected entries as CSV (issue #1205); mirrors the
+  // JSON export's empty-selection / blocked-download / failure handling.
+  const handleExportSelectedCsv = useCallback(() => {
+    const selected = history.filter((item) => selectedIds.includes(item.id));
+    const result = downloadJournalExportCsv(selected);
+    if (!result.ok) {
+      if (result.reason === "empty-selection") {
+        toast.error("Nothing selected to export", {
+          description: result.message,
+          duration: 4000,
+        });
+        return;
+      }
+      if (result.reason === "download-blocked") {
+        toast.error("Download blocked", {
+          description: `${result.message} Allow downloads for this site, then select the entries and export again.`,
+          duration: 6000,
+        });
+        return;
+      }
+      toast.error("Export failed", {
+        description: `${result.message} Try exporting again, or select fewer entries.`,
+        duration: 6000,
+      });
+      return;
+    }
+    toast.success(
+      `Exported ${result.count} ${result.count === 1 ? "entry" : "entries"}`,
+      {
+        description: `${result.filename} was saved to your downloads.`,
+        duration: 3000,
+      }
+    );
+  }, [history, selectedIds]);
+
   // Clears only the tag selection so type, status and sort stay as they are.
   const clearTagFilters = useCallback(() => setTagFilters([]), []);
 
@@ -595,10 +676,11 @@ export function TransactionActivityFeed() {
   // position.  Loading more records appends to the total height without
   // disturbing already-rendered rows or resetting scroll position.
   const virtualList = useVirtualActivityList({
-    items: filtered,
+    items: paginated,
     itemHeight: ROW_HEIGHT,
     overscan: OVERSCAN,
     loadMoreThreshold: LOAD_MORE_THRESHOLD,
+    onLoadMore: handleLoadMore,
   });
 
   // ── Editing state ──────────────────────────────────────────────────────
@@ -1086,6 +1168,14 @@ export function TransactionActivityFeed() {
             <Download size={12} aria-hidden="true" />
             Export selected (JSON)
           </button>
+          <button
+            type="button"
+            onClick={handleExportSelectedCsv}
+            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-foreground transition hover:border-white/20 hover:bg-white/10"
+          >
+            <Download size={12} aria-hidden="true" />
+            Export selected (CSV)
+          </button>
         </div>
       </div>
 
@@ -1159,14 +1249,34 @@ export function TransactionActivityFeed() {
            */}
           <VirtualizedList
             key={listKey}
-            items={filtered}
+            items={paginated}
             itemHeight={ROW_HEIGHT}
             overscan={OVERSCAN}
             renderItem={renderRow}
             className="rounded-2xl"
             style={{ height: LIST_CONTAINER_HEIGHT } as React.CSSProperties}
             endReachedThreshold={LOAD_MORE_THRESHOLD}
+            onEndReached={handleLoadMore}
           />
+
+          {/* Infinite scroll status (#1200) */}
+          {isLoadingMore && (
+            <div
+              className="flex items-center justify-center gap-2 py-3 text-sm text-muted-foreground"
+              data-testid="transaction-feed-loading-more"
+            >
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading more transactions…
+            </div>
+          )}
+          {!isLoadingMore && !hasMore && paginated.length > 0 && (
+            <p
+              className="py-3 text-center text-sm text-muted-foreground"
+              data-testid="transaction-feed-end"
+            >
+              No more transactions.
+            </p>
+          )}
         </>
       )}
 

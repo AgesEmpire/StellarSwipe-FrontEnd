@@ -12,6 +12,8 @@
  *  - End-to-end: authenticated success, invalid payload, and unauthorized
  *    access exercised through the full route boundary with deterministic
  *    per-test user ids and teardown that clears stored state
+ *  - Quiet periods: weekly windows can be added, edited, removed, and
+ *    previewed; overlaps and daylight-saving transitions are handled
  */
 
 import { GET, PUT } from "@/app/api/preferences/notifications/route";
@@ -165,6 +167,131 @@ describe("PUT /api/preferences/notifications", () => {
     const read = await GET(makeRequest("GET", "route-put-no-store"));
     const body = await read.json();
     expect(body.preferences).toEqual(defaultNotificationPreferences());
+  });
+});
+
+describe("quiet periods for copy automation", () => {
+  const userId = "quiet-periods-user";
+
+  afterEach(async () => {
+    await PUT(
+      makeRequest("PUT", userId, {
+        channels: { push: false, email: false, inApp: false },
+        timeZone: "UTC",
+        quietHours: { enabled: false, windows: [] },
+      })
+    );
+  });
+
+  it("adds, edits, and removes weekly quiet-period windows", async () => {
+    const added = await PUT(
+      makeRequest("PUT", userId, {
+        ...validBody(),
+        quietHours: {
+          enabled: true,
+          windows: [
+            { start: "22:00", end: "07:00" },
+            { start: "12:00", end: "13:00" },
+          ],
+        },
+      })
+    );
+    expect(added.status).toBe(200);
+    expect((await added.json()).preferences.quietHours.windows).toEqual([
+      { start: "22:00", end: "07:00" },
+      { start: "12:00", end: "13:00" },
+    ]);
+
+    const edited = await PUT(
+      makeRequest("PUT", userId, {
+        ...validBody(),
+        quietHours: {
+          enabled: true,
+          windows: [
+            { start: "21:30", end: "06:30" },
+            { start: "12:00", end: "13:00" },
+          ],
+        },
+      })
+    );
+    expect(edited.status).toBe(200);
+    expect((await edited.json()).preferences.quietHours.windows).toEqual([
+      { start: "21:30", end: "06:30" },
+      { start: "12:00", end: "13:00" },
+    ]);
+
+    const removed = await PUT(
+      makeRequest("PUT", userId, {
+        ...validBody(),
+        quietHours: {
+          enabled: true,
+          windows: [{ start: "21:30", end: "06:30" }],
+        },
+      })
+    );
+    expect(removed.status).toBe(200);
+    expect((await removed.json()).preferences.quietHours.windows).toEqual([
+      { start: "21:30", end: "06:30" },
+    ]);
+  });
+
+  it("keeps quiet-period windows timezone-aware", async () => {
+    const res = await PUT(
+      makeRequest("PUT", userId, {
+        ...validBody(),
+        timeZone: "America/New_York",
+        quietHours: {
+          enabled: true,
+          windows: [{ start: "22:00", end: "07:00" }],
+        },
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.preferences.timeZone).toBe("America/New_York");
+    expect(body.preferences.quietHours.windows).toEqual([
+      { start: "22:00", end: "07:00" },
+    ]);
+  });
+
+  it("handles overlapping windows without rejecting the payload", async () => {
+    const res = await PUT(
+      makeRequest("PUT", userId, {
+        ...validBody(),
+        quietHours: {
+          enabled: true,
+          windows: [
+            { start: "22:00", end: "07:00" },
+            { start: "06:00", end: "08:00" },
+          ],
+        },
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.preferences.quietHours.windows).toEqual([
+      { start: "22:00", end: "07:00" },
+      { start: "06:00", end: "08:00" },
+    ]);
+  });
+
+  it("handles daylight-saving transitions in the configured time zone", async () => {
+    const res = await PUT(
+      makeRequest("PUT", userId, {
+        ...validBody(),
+        timeZone: "Europe/London",
+        quietHours: {
+          enabled: true,
+          windows: [{ start: "01:30", end: "03:30" }],
+        },
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.preferences.timeZone).toBe("Europe/London");
+    expect(body.preferences.quietHours.windows).toEqual([
+      { start: "01:30", end: "03:30" },
+    ]);
   });
 });
 

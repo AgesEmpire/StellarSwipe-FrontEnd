@@ -7,6 +7,7 @@ import { useWallet } from "@/hooks/useWallet";
 import { useTransactionStore } from "@/store/useTransactionStore";
 import { Button } from "@/components/ui/button";
 import { WalletDropdown } from "@/components/WalletDropdown";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { PageTransition } from "@/components/PageTransition";
 import { PortfolioSummaryCards } from "@/components/PortfolioSummaryCards";
 import { OnChainConfirmationStatus } from "@/components/OnChainConfirmationStatus";
@@ -17,6 +18,7 @@ import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { SignalCard } from "@/components/SignalCard";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { PortfolioErrorBoundary } from "@/components/PortfolioErrorBoundary";
+import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 import { SignalFeedErrorBoundary } from "@/components/signal/SignalFeedErrorBoundary";
 import { useFocusReturn } from "@/hooks/useFocusReturn";
 import { PrivacyToggle } from "@/components/PrivacyToggle";
@@ -53,6 +55,10 @@ const DashboardWidgets = dynamic(
 );
 const OnboardingFlow = dynamic(
   () => import("@/components/OnboardingFlow").then((m) => m.OnboardingFlow),
+  { ssr: false }
+);
+const OnboardingTour = dynamic(
+  () => import("@/components/OnboardingTour").then((m) => m.OnboardingTour),
   { ssr: false }
 );
 
@@ -192,6 +198,7 @@ export function AppShell({ children }: AppShellProps) {
           onDiscard={handleDiscardDraft}
         />
       )}
+      <OnboardingTour />
       <main
         id="main-content"
         tabIndex={-1}
@@ -205,6 +212,7 @@ export function AppShell({ children }: AppShellProps) {
             <p className="hidden text-sm font-mono text-foreground-muted sm:block">
               {publicKey?.slice(0, 8)}...{publicKey?.slice(-8)}
             </p>
+            <LanguageSwitcher />
             <PrivacyToggle size="sm" />
             <RestartWalkthroughButton />
             <WalletDropdown />
@@ -233,7 +241,7 @@ export function AppShell({ children }: AppShellProps) {
             <div className="flex min-w-0 flex-col gap-4">
               {/* Signal feed streamed in via Suspense */}
               <SignalFeedErrorBoundary>
-                <div className="min-w-0">{children}</div>
+                <div className="min-w-0" data-tour="swipe-feed">{children}</div>
               </SignalFeedErrorBoundary>
 
               <PortfolioErrorBoundary>
@@ -254,6 +262,7 @@ export function AppShell({ children }: AppShellProps) {
                       Preview skeleton
                     </button>
                     <button
+                      data-tour="swap-button"
                       onClick={() => {
                         setRecoveredDraft(null);
                         setModalOpen(true);
@@ -270,8 +279,10 @@ export function AppShell({ children }: AppShellProps) {
                 <PositionStopLossControl />
               </div>
 
-              <div className="w-full">
-                <TransactionActivityFeed />
+              <div className="w-full" data-tour="activity-feed">
+                <RouteErrorBoundary featureName="Transaction history">
+                  <TransactionActivityFeed />
+                </RouteErrorBoundary>
               </div>
             </div>
             {/* Right Column: Dashboard widgets */}
@@ -281,15 +292,17 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         </div>
 
-        <TradeModal
-          open={modalOpen}
-          onClose={handleCloseTradeModal}
-          initialDraft={recoveredDraft}
-          onQuoteRefresh={async () => marketPrice}
-          marketPrice={marketPrice}
-          walletBalance={250}
-          portfolioBalance={portfolioBalance}
-        />
+        <RouteErrorBoundary featureName="Swap">
+          <TradeModal
+            open={modalOpen}
+            onClose={handleCloseTradeModal}
+            initialDraft={recoveredDraft}
+            onQuoteRefresh={async () => marketPrice}
+            marketPrice={marketPrice}
+            walletBalance={250}
+            portfolioBalance={portfolioBalance}
+          />
+        </RouteErrorBoundary>
       </main>
     </PageTransition>
   );
