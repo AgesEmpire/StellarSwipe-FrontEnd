@@ -125,6 +125,17 @@ type ActivityEntry = {
 };
 
 /**
+ * Existing open position for the asset a trade would add exposure to.
+ * `status: "unavailable"` means the position could not be determined and
+ * must NOT be treated as "no conflict" by the review UI.
+ */
+type ExistingPosition = {
+  asset: string;
+  amount: number | null;
+  status: "open" | "none" | "unavailable";
+};
+
+/**
  * Daily copy-trading budget state. `spentToday` is `null` when the committed
  * spend could not be determined, so callers never render missing data as a
  * zero balance.
@@ -243,6 +254,15 @@ export const openapi = {
               unavailable: { type: "array", items: { type: "string" } },
             },
           },
+          existingPosition: {
+            type: "object",
+            required: ["asset", "amount", "status"],
+            properties: {
+              asset: { type: "string" },
+              amount: { type: "number", nullable: true },
+              status: { type: "string", enum: ["open", "none", "unavailable"] },
+            },
+          },
           trailingExit: {
             type: "object",
             required: ["percent", "supported", "behavior"],
@@ -317,6 +337,32 @@ function resolveMaxCopyAmount(raw: unknown): number | null {
   if (!Number.isFinite(value)) return null;
   if (value < MIN_MAX_COPY_AMOUNT || value > MAX_MAX_COPY_AMOUNT) return null;
   return value;
+}
+
+/**
+ * Resolve the existing open position for the asset the trade would add
+ * exposure to. Returns `status: "unavailable"` when the position cannot be
+ * determined so callers never mistake a failed lookup for "no conflict".
+ */
+async function getExistingPosition(
+  publicKey: string,
+  asset: string
+): Promise<ExistingPosition> {
+  try {
+    const balances = await getAccountBalances(publicKey);
+    const match = balances.find((b) => {
+      if (asset === "native") return b.asset_type === "native";
+      const code = (b as { asset_code?: string }).asset_code;
+      return code === asset;
+    });
+    if (!match) return { asset, amount: 0, status: "none" };
+    const amount = parseFloat(match.balance ?? "0");
+    if (!Number.isFinite(amount)) return { asset, amount: null, status: "unavailable" };
+    return { asset, amount, status: amount > 0 ? "open" : "none" };
+  } catch {
+    return { asset, amount: null, status: "unavailable" };
+  }
+}
 }
 
 /**
@@ -445,6 +491,8 @@ export async function POST(req: NextRequest) {
   const balanceRejection = checkAvailableBalance(normalizedOrder, availableBalance);
   if (balanceRejection) return rejectResponse(balanceRejection);
 
+  const asset = (order as { asset?: string }).asset ?? "native";
+  const existingPosition = await getExistingPosition(order.publicKey, asset);
   const trailingExit = buildTrailingExitThreshold(
     (order as { trailingExitPercent?: unknown }).trailingExitPercent
   );
@@ -455,6 +503,7 @@ export async function POST(req: NextRequest) {
     {
       ok: true,
       preview: buildBalancePreview(normalizedOrder, availableBalance),
+      existingPosition,
       trailingExit,
       takeProfitTarget,
       maxCopyAmount,
@@ -528,7 +577,6 @@ export async function GET(req: NextRequest) {
     { status: 200 }
   );
 }
-
 /**
  * GET /api/trades/budget?publicKey=G...&budget=...
  * Reports the amount committed to copied trades today against the user's
