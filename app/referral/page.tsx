@@ -1,7 +1,14 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
+import { useWallet } from "@/hooks/useWallet";
+import {
+  generateReferralLink,
+  computeReferralDashboardStats,
+  captureReferralParam,
+  type ReferredSwapRecord,
+} from "@/lib/referralLink";
 import {
   Dialog,
   DialogContent,
@@ -431,17 +438,113 @@ const TRUST_POINTS = [
   "Your referral link never expires.",
 ];
 
+const SAMPLE_REFERRED_SWAPS: ReferredSwapRecord[] = [
+  { volumeUsd: 420.5, feeUsd: 1.26 },
+  { volumeUsd: 1890, feeUsd: 5.67 },
+];
+
 export default function ReferralPage() {
   const referralCount = useMemo(
     () => SAMPLE_REFERRALS.filter((r) => r.stage === "completed").length,
     []
   );
+  const { publicKey } = useWallet();
+  const [copied, setCopied] = useState(false);
+
+  // Capture an inbound `?ref=<wallet>` param (e.g. from a shared link that
+  // routes through /referral) so it is available to the swap flow.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    captureReferralParam(new URL(window.location.href).searchParams);
+  }, []);
+
+  const referralLink = useMemo(() => {
+    if (!publicKey) return null;
+    const base =
+      typeof window !== "undefined"
+        ? window.location.origin
+        : "https://app.stellarswipe.io";
+    return generateReferralLink(base, publicKey);
+  }, [publicKey]);
+
+  const dashboardStats = useMemo(
+    () => computeReferralDashboardStats(SAMPLE_REFERRED_SWAPS),
+    []
+  );
+
+  const handleCopyLink = async () => {
+    if (!referralLink) return;
+    try {
+      await navigator.clipboard.writeText(referralLink);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
 
   return (
     <RouteErrorBoundary>
       <main className="min-h-screen bg-black text-white p-4 sm:p-6">
         <div className="max-w-2xl mx-auto">
           <h1 className="text-xl font-semibold mb-4">Referrals</h1>
+
+          <section
+            className="bg-white/5 p-4 sm:p-6 rounded mb-4"
+            aria-labelledby="referral-link-heading"
+          >
+            <h2 id="referral-link-heading" className="text-lg font-semibold">
+              Your referral link
+            </h2>
+            {publicKey ? (
+              <div className="mt-3 flex flex-col sm:flex-row gap-2">
+                <input
+                  readOnly
+                  value={referralLink ?? ""}
+                  data-testid="referral-link-input"
+                  className="flex-1 bg-white/10 rounded px-3 py-2 text-sm text-white/90"
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  data-testid="referral-link-copy"
+                  className="px-4 py-2 bg-purple-500 hover:bg-purple-600 rounded text-sm font-semibold"
+                >
+                  {copied ? "Copied!" : "Copy"}
+                </button>
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-white/60">
+                Connect your wallet to generate your personal referral link.
+              </p>
+            )}
+          </section>
+
+          <section
+            className="bg-white/5 p-4 sm:p-6 rounded mb-4 grid grid-cols-3 gap-3"
+            aria-labelledby="referral-dashboard-heading"
+          >
+            <h2 id="referral-dashboard-heading" className="col-span-3 text-lg font-semibold">
+              Dashboard
+            </h2>
+            <div data-testid="referral-stat-volume">
+              <p className="text-xs text-white/60">Referral volume</p>
+              <p className="text-lg font-semibold">
+                ${dashboardStats.totalVolumeUsd.toFixed(2)}
+              </p>
+            </div>
+            <div data-testid="referral-stat-swaps">
+              <p className="text-xs text-white/60">Referred swaps</p>
+              <p className="text-lg font-semibold">{dashboardStats.referredSwapCount}</p>
+            </div>
+            <div data-testid="referral-stat-fees">
+              <p className="text-xs text-white/60">Earned fees</p>
+              <p className="text-lg font-semibold">
+                ${dashboardStats.earnedFeesUsd.toFixed(2)}
+              </p>
+            </div>
+          </section>
 
           <section
             className="bg-white/5 p-4 sm:p-6 rounded mb-4"

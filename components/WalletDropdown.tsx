@@ -54,6 +54,8 @@ export function WalletDropdown() {
   const [editingNicknameFor, setEditingNicknameFor] = useState<string | null>(null);
   const [nicknameDraft, setNicknameDraft] = useState("");
   const [nicknameError, setNicknameError] = useState<string | null>(null);
+  // Disconnect confirmation state: null = no pending confirmation.
+  const [pendingDisconnect, setPendingDisconnect] = useState<"active" | "all" | null>(null);
   const nicknameInputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -508,36 +510,70 @@ export function WalletDropdown() {
 
           <hr className="border-border" />
 
-          {/* Disconnect active */}
-          <button
-            role="menuitem"
-            tabIndex={0}
-            onClick={() => {
-              disconnect();
-              setOpen(false);
-            }}
-            aria-label="Disconnect active wallet"
-            className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
-          >
-            <LogOut aria-hidden="true" className="h-4 w-4" />
-            Disconnect
-          </button>
-
-          {/* Disconnect all */}
-          {wallets.length > 1 && (
-            <button
-              role="menuitem"
-              tabIndex={0}
-              onClick={() => {
-                disconnectAll();
-                setOpen(false);
-              }}
-              aria-label="Disconnect all wallets"
-              className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive/80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+          {pendingDisconnect ? (
+            <div
+              role="alertdialog"
+              aria-label={pendingDisconnect === "all" ? "Confirm disconnect all wallets" : "Confirm disconnect wallet"}
+              className="mx-2 flex flex-col gap-2 rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-[11px] text-destructive"
             >
-              <LogOut aria-hidden="true" className="h-4 w-4" />
-              Disconnect all
-            </button>
+              <span>
+                {pendingDisconnect === "all"
+                  ? "Disconnect all wallets? You'll need to reconnect to continue trading."
+                  : "Disconnect this wallet?"}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pendingDisconnect === "all") {
+                      disconnectAll();
+                    } else {
+                      disconnect();
+                    }
+                    setPendingDisconnect(null);
+                    setOpen(false);
+                  }}
+                  className="flex-1 rounded bg-destructive px-2 py-1 font-medium text-destructive-foreground hover:bg-destructive/90"
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingDisconnect(null)}
+                  className="flex-1 rounded border border-border px-2 py-1 hover:bg-muted"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Disconnect active */}
+              <button
+                role="menuitem"
+                tabIndex={0}
+                onClick={() => setPendingDisconnect("active")}
+                aria-label="Disconnect active wallet"
+                className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+              >
+                <LogOut aria-hidden="true" className="h-4 w-4" />
+                Disconnect
+              </button>
+
+              {/* Disconnect all */}
+              {wallets.length > 1 && (
+                <button
+                  role="menuitem"
+                  tabIndex={0}
+                  onClick={() => setPendingDisconnect("all")}
+                  aria-label="Disconnect all wallets"
+                  className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive/80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+                >
+                  <LogOut aria-hidden="true" className="h-4 w-4" />
+                  Disconnect all
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
