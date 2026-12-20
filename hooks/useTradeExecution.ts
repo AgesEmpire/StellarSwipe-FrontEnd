@@ -8,6 +8,7 @@ import {
   type ExecutionEstimate,
 } from "@/services/tradeExecutionService";
 import { roundToAssetPrecision } from "@/utils/assetPrecision";
+import { toast } from "@/components/ui/toast";
 
 /** Exact amount submitted to execution after asset precision rounding. */
 export interface SubmittedAmount {
@@ -151,6 +152,19 @@ export function useTradeExecution() {
         error: result.success ? null : result.error ?? "Trade failed",
         actualAmounts: result.success ? extractActualAmounts(result) : null,
       }));
+      if (result.success) {
+        toast.success("Trade completed successfully");
+      } else {
+        const failureMessage = result.error ?? "Trade failed";
+        const isTimeout = /timeout|timed out/i.test(failureMessage);
+        if (isTimeout) {
+          toast.warning(
+            `Trade timed out: ${failureMessage}. You can retry the trade.`
+          );
+        } else {
+          toast.error(failureMessage);
+        }
+      }
       return result;
     } catch (err) {
       stopSlippagePoll();
@@ -161,6 +175,13 @@ export function useTradeExecution() {
         error: message,
         actualAmounts: null,
       }));
+      if (/timeout|timed out/i.test(message)) {
+        toast.warning(
+          `Trade timed out: ${message}. You can retry the trade.`
+        );
+      } else {
+        toast.error(message || "Trade execution failed");
+      }
       return null;
     }
   }, []);

@@ -26,6 +26,8 @@ export const toast = {
     showToast("success", title, options),
   error: (title: string, options?: ToastOptions) =>
     showToast("error", title, options),
+  warning: (title: string, options?: ToastOptions) =>
+    showToast("warning", title, options),
   info: (title: string, options?: ToastOptions) =>
     showToast("info", title, options),
   dismiss: (id: string) => useToastStore.getState().dismiss(id),
@@ -44,6 +46,7 @@ export function useToast() {
         link: options?.link,
         action: options?.action,
         duration: options?.duration ?? DEFAULT_TOAST_DURATION,
+        countdownMs: options?.countdownMs,
       }),
     error: (title: string, options?: ToastOptions) =>
       enqueue({
@@ -53,6 +56,17 @@ export function useToast() {
         link: options?.link,
         action: options?.action,
         duration: options?.duration ?? DEFAULT_TOAST_DURATION,
+        countdownMs: options?.countdownMs,
+      }),
+    warning: (title: string, options?: ToastOptions) =>
+      enqueue({
+        tone: "warning",
+        title,
+        description: options?.description,
+        link: options?.link,
+        action: options?.action,
+        duration: options?.duration ?? DEFAULT_TOAST_DURATION,
+        countdownMs: options?.countdownMs,
       }),
     info: (title: string, options?: ToastOptions) =>
       enqueue({
@@ -62,6 +76,7 @@ export function useToast() {
         link: options?.link,
         action: options?.action,
         duration: options?.duration ?? DEFAULT_TOAST_DURATION,
+        countdownMs: options?.countdownMs,
       }),
     dismiss,
   };

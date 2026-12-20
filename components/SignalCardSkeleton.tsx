@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface SignalCardSkeletonProps {
   density?: "comfortable" | "compact";
@@ -44,19 +45,19 @@ export function SignalCardSkeleton({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex flex-1 flex-col gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="h-6 w-24 rounded bg-surface-high sm:h-7" />
-              <div className="h-5 w-16 rounded bg-surface-high" />
+              <Skeleton className="h-6 w-24 rounded sm:h-7" />
+              <Skeleton className="h-5 w-16 rounded" />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="h-4 w-16 rounded bg-surface-high" />
-              <div className="h-4 w-10 rounded bg-surface-high" />
-              <div className="h-4 w-20 rounded bg-surface-high" />
+              <Skeleton className="h-4 w-16 rounded" />
+              <Skeleton className="h-4 w-10 rounded" />
+              <Skeleton className="h-4 w-20 rounded" />
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <div className="h-9 w-9 shrink-0 rounded-full bg-surface-high" />
-            <div className="h-8 w-8 shrink-0 rounded-full bg-surface-high" />
-            <div className="h-6 w-16 shrink-0 rounded-full bg-surface-high" />
+            <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+            <Skeleton className="h-8 w-8 shrink-0 rounded-full" />
+            <Skeleton className="h-6 w-16 shrink-0 rounded-full" />
           </div>
         </div>
 
@@ -64,8 +65,8 @@ export function SignalCardSkeleton({
         <div className="grid grid-cols-2 gap-3 text-sm">
           {Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="space-y-1">
-              <div className="h-4 w-20 rounded bg-surface-high" />
-              <div className="h-5 w-16 rounded bg-surface-high" />
+              <Skeleton className="h-4 w-20 rounded" />
+              <Skeleton className="h-5 w-16 rounded" />
             </div>
           ))}
         </div>
@@ -73,31 +74,31 @@ export function SignalCardSkeleton({
         {/* live delta box */}
         <div className="grid gap-3 rounded-2xl border border-white/10 bg-white/5 p-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
           <div className="space-y-1">
-            <div className="h-4 w-16 rounded bg-surface-high" />
-            <div className="h-8 w-28 rounded-full bg-surface-high" />
+            <Skeleton className="h-4 w-16 rounded" />
+            <Skeleton className="h-8 w-28 rounded-full" />
           </div>
-          <div className="h-3 w-14 self-end rounded bg-surface-high sm:self-center" />
+          <Skeleton className="h-3 w-14 self-end rounded sm:self-center" />
         </div>
 
         {/* mini chart row, sized to match MiniChart's default 120x40 viewBox */}
         <div className="flex items-center gap-2">
-          <div className="h-4 w-4 shrink-0 rounded bg-surface-high" />
-          <div className="h-10 flex-1 rounded-xl bg-surface-high" />
+          <Skeleton className="h-4 w-4 shrink-0 rounded" />
+          <Skeleton className="h-10 flex-1 rounded-xl" />
         </div>
 
         {/* details toggle slot (reserved height, not a control) */}
-        <div className="h-8 w-full rounded-xl bg-surface-high" />
+        <Skeleton className="h-8 w-full rounded-xl" />
 
         {/* timestamp + keyboard hint row */}
         <div className="flex items-center justify-between">
-          <div className="h-4 w-24 rounded bg-surface-high" />
-          <div className="h-4 w-32 rounded bg-surface-high" />
+          <Skeleton className="h-4 w-24 rounded" />
+          <Skeleton className="h-4 w-32 rounded" />
         </div>
 
         {/* action row: Pass / Execute Trade slots */}
         <div className="flex gap-2 pt-2">
-          <div className="h-9 flex-1 rounded-lg bg-surface-high" />
-          <div className="h-9 flex-1 rounded-lg bg-surface-high" />
+          <Skeleton className="h-9 flex-1 rounded-lg" />
+          <Skeleton className="h-9 flex-1 rounded-lg" />
         </div>
       </div>
     </div>

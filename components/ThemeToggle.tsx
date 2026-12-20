@@ -29,7 +29,12 @@ export function ThemeToggle() {
 
   // Listen to system preference changes when user has no explicit choice
   useEffect(() => {
-    if (hasExplicitChoice || typeof window === "undefined") return;
+    if (
+      hasExplicitChoice ||
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    )
+      return;
 
     const mql = window.matchMedia("(prefers-color-scheme: dark)");
     const handler = (e: MediaQueryListEvent) => {
