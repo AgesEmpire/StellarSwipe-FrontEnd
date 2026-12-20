@@ -1,10 +1,16 @@
 import { create } from "zustand";
 
+export type NotificationType = "signal" | "trade" | "system";
+
 export interface Notification {
   id: string;
   title: string;
   message: string;
   read: boolean;
+  /** Drives the icon shown in the bell dropdown. Defaults to "system". */
+  type?: NotificationType;
+  /** ISO 8601 timestamp of when the notification was created. */
+  createdAt?: string;
   /** Related signal — notifications sharing it are grouped (#898). */
   signalId?: string;
   signalLabel?: string;
@@ -23,6 +29,8 @@ interface NotificationState {
   unreadCount: () => number;
   /** Replace the full notification list (e.g. after a fetch). */
   setNotifications: (notifications: Notification[]) => void;
+  /** Prepend a newly arrived notification; it counts as unread until read. */
+  addNotification: (notification: Notification) => void;
   /** Mark a single notification as read. */
   markAsRead: (id: string) => void;
   /**
@@ -46,12 +54,16 @@ export const useNotificationStore = create<NotificationState>()((set, get) => ({
       title: "XLM/USDC",
       message: "New BUY signal — high confidence",
       read: false,
+      type: "signal",
+      createdAt: new Date().toISOString(),
     },
     {
       id: "2",
       title: "BTC/XLM",
       message: "New SELL signal — momentum reversal",
       read: false,
+      type: "signal",
+      createdAt: new Date().toISOString(),
     },
   ],
 
@@ -60,6 +72,11 @@ export const useNotificationStore = create<NotificationState>()((set, get) => ({
   unreadCount: () => get().notifications.filter((n) => !n.read).length,
 
   setNotifications: (notifications) => set({ notifications }),
+
+  addNotification: (notification) =>
+    set((state) => ({
+      notifications: [notification, ...state.notifications],
+    })),
 
   markAsRead: (id) =>
     set((state) => ({

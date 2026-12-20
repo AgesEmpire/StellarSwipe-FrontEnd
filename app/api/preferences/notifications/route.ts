@@ -57,6 +57,45 @@ function errorResponse(
 }
 
 /**
+ * Computes the next UTC midnight, when the daily copy-trading budget resets.
+ */
+function nextDailyReset(now: Date): string {
+  const reset = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)
+  );
+  return reset.toISOString();
+}
+
+/**
+ * Builds the daily copy-trading budget summary for a user.
+ *
+ * `spentToday` is `null` when spend data is unavailable so clients render an
+ * explicit unknown state instead of a misleading zero balance.
+ */
+function buildDailyBudgetSummary(
+  userId: string,
+  budget: number | null,
+  spentToday: number | null
+) {
+  const now = new Date();
+  const resetAt = nextDailyReset(now);
+  const remaining =
+    budget !== null && spentToday !== null
+      ? Math.max(0, budget - spentToday)
+      : null;
+
+  return {
+    userId,
+    budget,
+    spentToday,
+    remaining,
+    spendAvailable: spentToday !== null,
+    resetAt,
+    resetsInMs: new Date(resetAt).getTime() - now.getTime(),
+  };
+}
+
+/**
  * GET /api/preferences/notifications
  *
  * Returns the authenticated user's notification preferences (channel
@@ -81,9 +120,16 @@ export async function GET(request: Request) {
     );
   }
 
+  const preferences = getNotificationPreferences(userId);
+  const dailyBudget = buildDailyBudgetSummary(
+    userId,
+    preferences.dailyCopyTradingBudget ?? null,
+    null
+  );
+
   recordMetric("GET", 200, startedAt);
   return NextResponse.json(
-    { preferences: getNotificationPreferences(userId) },
+    { preferences, dailyBudget },
     { status: 200 }
   );
 }
@@ -137,9 +183,16 @@ export async function PUT(request: Request) {
     );
   }
 
+  const saved = saveNotificationPreferences(userId, result.value);
+  const dailyBudget = buildDailyBudgetSummary(
+    userId,
+    saved.dailyCopyTradingBudget ?? null,
+    null
+  );
+
   recordMetric("PUT", 200, startedAt);
   return NextResponse.json(
-    { preferences: saveNotificationPreferences(userId, result.value) },
+    { preferences: saved, dailyBudget },
     { status: 200 }
   );
 }
