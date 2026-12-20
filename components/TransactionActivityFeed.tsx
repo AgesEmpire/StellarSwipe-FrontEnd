@@ -52,6 +52,7 @@ import { JournalReminderChip } from "@/components/JournalReminderChip";
 import { JournalReminderDialog } from "@/components/JournalReminderDialog";
 import { JournalRevisionCompare } from "@/components/JournalRevisionCompare";
 import { downloadJournalExport, downloadJournalExportCsv } from "@/lib/journalExport";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const TYPE_OPTIONS = [
   { label: "All", value: "ALL" },
@@ -190,6 +191,65 @@ const FEED_PAGE_SIZE = 20;
  */
 const LIST_CONTAINER_HEIGHT = "min(60vh, 800px)";
 
+/**
+ * Skeleton placeholder that mirrors the transaction row layout while the
+ * initial history fetch / wallet connection is in flight.
+ */
+export function TransactionHistorySkeleton({
+  rows = 4,
+  className,
+}: {
+  rows?: number;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn("flex flex-col gap-3", className)}
+      role="status"
+      aria-busy="true"
+      aria-label="Loading transaction history"
+    >
+      {Array.from({ length: rows }).map((_, index) => (
+        <div
+          key={index}
+          className="w-full rounded-3xl border border-white/10 bg-background/80 p-4 shadow-sm"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-2">
+              <Skeleton className="mt-1 h-4 w-4 rounded" />
+              <div className="min-w-0 space-y-2">
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-3 w-20" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Skeleton className="h-5 w-24 rounded-full" />
+              <Skeleton className="h-5 w-20 rounded-full" />
+            </div>
+          </div>
+
+          <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-center">
+            <div className="grid gap-2 sm:grid-cols-3">
+              {Array.from({ length: 3 }).map((__, statIndex) => (
+                <div key={statIndex} className="space-y-1.5">
+                  <Skeleton className="h-3 w-16" />
+                  <Skeleton className="h-4 w-24" />
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Skeleton className="h-6 w-16 rounded-full" />
+              <Skeleton className="h-6 w-20 rounded-full" />
+              <Skeleton className="h-6 w-16 rounded-full" />
+            </div>
+          </div>
+        </div>
+      ))}
+      <span className="sr-only">Loading transaction history…</span>
+    </div>
+  );
+}
+
 /** Renders `text` with every search-term match wrapped in a `<mark>`. */
 function HighlightedText({ text, terms }: { text: string; terms: readonly string[] }) {
   const segments = highlightJournalText(text, terms);
@@ -263,6 +323,13 @@ export function TransactionActivityFeed() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isArchiveConfirmOpen, setIsArchiveConfirmOpen] = useState(false);
   const [isBulkUpdating, setIsBulkUpdating] = useState(false);
+  // True until the first client-side history read settles, so the feed can
+  // show skeleton rows instead of a blank area during initial loading.
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+
+  useEffect(() => {
+    setIsInitialLoading(false);
+  }, []);
 
   // Track the filtered list length so we can detect when new records are
   // appended without resetting scroll position.
@@ -1219,7 +1286,9 @@ export function TransactionActivityFeed() {
       )}
 
       {/* ── List ────────────────────────────────────────────────────────── */}
-      {filtered.length === 0 ? (
+      {isInitialLoading ? (
+        <TransactionHistorySkeleton rows={4} />
+      ) : filtered.length === 0 ? (
         <EmptyState
           title="No activity for these filters"
           description="Try adjusting or clearing the filters to see matching transactions."

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { PoolListSkeleton, SwapCardSkeleton } from "@/components/skeletons";
 
 interface ForumPost {
   id: string;
@@ -60,6 +61,12 @@ export default function Page() {
   const [newTitle, setNewTitle] = useState("");
   const [newBody, setNewBody] = useState("");
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setIsLoading(false), 600);
+    return () => clearTimeout(timer);
+  }, []);
 
   const visiblePosts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -163,6 +170,13 @@ export default function Page() {
         className="mb-6 w-full rounded border p-2"
       />
 
+      {isLoading ? (
+        <div className="space-y-6" aria-busy="true" aria-live="polite">
+          <SwapCardSkeleton />
+          <PoolListSkeleton rows={3} />
+        </div>
+      ) : (
+        <>
       <section className="mb-8 rounded border p-4">
         <h2 className="mb-2 font-semibold">Start a discussion</h2>
         <input
@@ -242,6 +256,8 @@ export default function Page() {
           </li>
         ))}
       </ul>
+        </>
+      )}
     </main>
   );
 }
