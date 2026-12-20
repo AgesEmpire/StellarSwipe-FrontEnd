@@ -37,6 +37,37 @@ const AnalyticsDebugConsole = dynamic(
   { ssr: false }
 );
 
+// Secondary chrome that is not needed for first paint is split into its own
+// chunk so the initial swap page bundle stays under the 150KB gzipped budget
+// (#1231). Each component renders a fixed/overlay surface, so deferring it
+// does not cause layout shift.
+const ComparisonTray = dynamic(
+  () => import("@/components/ComparisonTray").then((m) => m.ComparisonTray),
+  { ssr: false }
+);
+const NotificationPermissionPrompt = dynamic(
+  () =>
+    import("@/components/NotificationPermissionPrompt").then(
+      (m) => m.NotificationPermissionPrompt
+    ),
+  { ssr: false }
+);
+const PWAInstallPrompt = dynamic(
+  () => import("@/components/PWAInstallPrompt").then((m) => m.PWAInstallPrompt),
+  { ssr: false }
+);
+const GuidedTourSpotlight = dynamic(
+  () =>
+    import("@/components/GuidedTourSpotlight").then(
+      (m) => m.GuidedTourSpotlight
+    ),
+  { ssr: false }
+);
+const ToastViewport = dynamic(
+  () => import("@/components/ToastViewport").then((m) => m.ToastViewport),
+  { ssr: false }
+);
+
 const inter = Inter({
   subsets: ["latin", "latin-ext"],
   variable: "--font-inter",
@@ -47,6 +78,12 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: "StellarSwipe",
   description: "Stellar-powered swipe app",
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "StellarSwipe",
+  },
   openGraph: {
     title: "StellarSwipe",
     description: "Stellar-powered swipe app — discover top signal providers, trade tokens, and track performance on the Stellar network.",
@@ -76,6 +113,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  themeColor: "#0b0e14",
 };
 
 export default function RootLayout({
