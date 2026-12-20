@@ -178,6 +178,12 @@ const OVERSCAN = 3;
 const LOAD_MORE_THRESHOLD = 300;
 
 /**
+ * Infinite-scroll batch size (#1200): the initial batch and every
+ * subsequent batch loaded as the user scrolls near the bottom.
+ */
+const FEED_PAGE_SIZE = 20;
+
+/**
  * Virtualized height of the list container.
  * The list takes up to this height and scrolls internally.
  * Large enough to show ~5 rows comfortably without requiring a full-page scroll.
@@ -395,6 +401,46 @@ export function TransactionActivityFeed() {
     incompleteMap,
     searchTerms,
   ]);
+
+  // ── Infinite scroll pagination (#1200) ──────────────────────────────────
+  // Only the first `visibleCount` of the filtered/sorted records are
+  // rendered. Scrolling near the bottom (via VirtualizedList's
+  // onEndReached) loads the next batch. Changing filters/sort resets back
+  // to the first page since the underlying result set changed.
+  const [visibleCount, setVisibleCount] = useState(FEED_PAGE_SIZE);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+
+  useEffect(() => {
+    setVisibleCount(FEED_PAGE_SIZE);
+  }, [
+    showArchived,
+    typeFilter,
+    statusFilter,
+    assetFilter,
+    walletFilter,
+    dateFrom,
+    dateTo,
+    sortOrder,
+    tagFilters,
+    incompleteOnly,
+    searchTerms,
+  ]);
+
+  const paginated = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
+  const hasMore = visibleCount < filtered.length;
+
+  const handleLoadMore = useCallback(() => {
+    if (isLoadingMore || !hasMore) return;
+    setIsLoadingMore(true);
+    // Simulates the latency of fetching the next batch from the backend.
+    setTimeout(() => {
+      setVisibleCount((prev) => Math.min(prev + FEED_PAGE_SIZE, filtered.length));
+      setIsLoadingMore(false);
+    }, 250);
+  }, [isLoadingMore, hasMore, filtered.length]);
 
   // Drop selections that are no longer visible so bulk actions never touch
   // rows the user cannot see.
@@ -630,10 +676,11 @@ export function TransactionActivityFeed() {
   // position.  Loading more records appends to the total height without
   // disturbing already-rendered rows or resetting scroll position.
   const virtualList = useVirtualActivityList({
-    items: filtered,
+    items: paginated,
     itemHeight: ROW_HEIGHT,
     overscan: OVERSCAN,
     loadMoreThreshold: LOAD_MORE_THRESHOLD,
+    onLoadMore: handleLoadMore,
   });
 
   // ── Editing state ──────────────────────────────────────────────────────
@@ -1202,14 +1249,34 @@ export function TransactionActivityFeed() {
            */}
           <VirtualizedList
             key={listKey}
-            items={filtered}
+            items={paginated}
             itemHeight={ROW_HEIGHT}
             overscan={OVERSCAN}
             renderItem={renderRow}
             className="rounded-2xl"
             style={{ height: LIST_CONTAINER_HEIGHT } as React.CSSProperties}
             endReachedThreshold={LOAD_MORE_THRESHOLD}
+            onEndReached={handleLoadMore}
           />
+
+          {/* Infinite scroll status (#1200) */}
+          {isLoadingMore && (
+            <div
+              className="flex items-center justify-center gap-2 py-3 text-sm text-muted-foreground"
+              data-testid="transaction-feed-loading-more"
+            >
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading more transactions…
+            </div>
+          )}
+          {!isLoadingMore && !hasMore && paginated.length > 0 && (
+            <p
+              className="py-3 text-center text-sm text-muted-foreground"
+              data-testid="transaction-feed-end"
+            >
+              No more transactions.
+            </p>
+          )}
         </>
       )}
 

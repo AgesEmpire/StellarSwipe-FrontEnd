@@ -23,6 +23,15 @@ export class RouteErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    if (process.env.NODE_ENV === "development") {
+      // eslint-disable-next-line no-console
+      console.error(
+        `[RouteErrorBoundary] "${this.props.featureName}" crashed:`,
+        error,
+        errorInfo.componentStack
+      );
+    }
+
     Sentry.withScope((scope) => {
       scope.setContext("component_stack", {
         componentStack: errorInfo.componentStack,

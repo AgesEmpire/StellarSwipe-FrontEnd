@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { usePoolReserves } from "@/hooks/usePoolReserves";
+import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 
 interface PoolReserves {
   tokenA: number;
@@ -37,13 +39,22 @@ function format(value: number, decimals = 4): string {
   return value.toLocaleString(undefined, { maximumFractionDigits: decimals });
 }
 
-export default function LiquidityPage() {
+function LiquidityPoolList() {
   const [tab, setTab] = useState<"deposit" | "withdraw">("deposit");
   const [amountA, setAmountA] = useState("");
   const [amountB, setAmountB] = useState("");
   const [lpAmount, setLpAmount] = useState("");
   const [pending, setPending] = useState<PendingTx | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+
+  // Live pool reserves via polling (#1211) — refreshed every 5s so users see
+  // near real-time movement instead of only the static snapshot above.
+  const pairKey = `${POOL.symbolA}-${POOL.symbolB}`;
+  const {
+    data: liveReserves,
+    isLoading: liveReservesLoading,
+    isError: liveReservesError,
+  } = usePoolReserves(pairKey, { intervalMs: 5000 });
 
   const ratio = POOL.tokenB / POOL.tokenA;
   const sharePercent = POOL.totalLpSupply > 0 ? (USER.lpBalance / POOL.totalLpSupply) * 100 : 0;
@@ -143,6 +154,27 @@ export default function LiquidityPage() {
             {format(USER.lpBalance, 2)} LP ({format(sharePercent, 2)}%)
           </div>
         </div>
+      </div>
+
+      <div
+        className="mb-6 flex items-center justify-between rounded-lg border p-3 text-xs text-gray-500"
+        role="status"
+        aria-live="polite"
+        data-testid="live-pool-reserves"
+      >
+        {liveReservesError ? (
+          <span>Live reserve updates unavailable — showing last known snapshot above.</span>
+        ) : liveReservesLoading && !liveReserves ? (
+          <span>Loading live reserves…</span>
+        ) : liveReserves ? (
+          <span>
+            Live: {format(liveReserves.reserveA, 2)} {POOL.symbolA} /{" "}
+            {format(liveReserves.reserveB, 2)} {POOL.symbolB} · updated{" "}
+            {new Date(liveReserves.updatedAt).toLocaleTimeString()}
+          </span>
+        ) : (
+          <span>Connecting to live reserves…</span>
+        )}
       </div>
 
       <div className="mb-4 flex gap-2">
@@ -294,5 +326,13 @@ export default function LiquidityPage() {
         ))}
       </div>
     </div>
+  );
+}
+
+export default function LiquidityPage() {
+  return (
+    <RouteErrorBoundary featureName="Liquidity pools">
+      <LiquidityPoolList />
+    </RouteErrorBoundary>
   );
 }
