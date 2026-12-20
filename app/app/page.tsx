@@ -1,10 +1,13 @@
 "use client";
 
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { SignalFeedServer } from "@/components/signal/SignalFeedServer";
 import { SignalCardSkeleton } from "@/components/SignalCardSkeleton";
 import { TransactionHistory } from "@/components/history/TransactionHistory";
+import { TokenSwapModal } from "@/components/trade/TokenSwapModal";
+import { Button } from "@/components/ui/button";
 
 const LiquidityManager = lazy(() => import("@/components/LiquidityManager"));
 const SwapInterface = lazy(() => import("@/components/SwapInterface"));
@@ -122,7 +125,17 @@ function MaxCopyAmountSetting() {
   );
 }
 
+  const [holdings] = useState<Holding[]>([]);
+  const [balanceSnapshots] = useState<BalanceSnapshot[]>([]);
+  const [signalFeedKey] = useState(0);
+  );
+}
+
 export default function AppPage() {
+  const [holdings] = useState<Holding[]>([]);
+  const [balanceSnapshots] = useState<BalanceSnapshot[]>([]);
+  const [signalFeedKey] = useState(0);
+
   return (
     <AppShell>
       <div className="space-y-4">
@@ -133,10 +146,17 @@ export default function AppPage() {
         <Suspense fallback={<SwapPanelSkeleton />}>
           <SwapInterface />
         </Suspense>
-        <Suspense fallback={<SignalFeedSkeleton />}>
+        <CopyAllocationChart />
+        <CopyRuleActivityLog />
+        <Suspense fallback={null}>
+          <SwapLauncher />
+        </Suspense>
+        <Suspense fallback={<SignalFeedSkeleton />} key={signalFeedKey}>
           <SignalFeedServer />
         </Suspense>
       </div>
+      <PortfolioHoldings holdings={holdings} />
+      <HistoricalBalanceSnapshot snapshots={balanceSnapshots} />
       <section className="mt-6" aria-label="Transaction history">
         <TransactionHistory />
       </section>

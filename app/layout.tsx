@@ -78,6 +78,12 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: "StellarSwipe",
   description: "Stellar-powered swipe app",
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "StellarSwipe",
+  },
   openGraph: {
     title: "StellarSwipe",
     description: "Stellar-powered swipe app — discover top signal providers, trade tokens, and track performance on the Stellar network.",
@@ -107,6 +113,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  themeColor: "#0b0e14",
 };
 
 export default function RootLayout({

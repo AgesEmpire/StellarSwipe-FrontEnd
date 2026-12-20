@@ -50,6 +50,52 @@ type ActivityEntry = {
 };
 
 /**
+ * Human-readable explanation for why an automated copy was skipped.
+ * `reason` is always present; `setting` names the relevant setting when known.
+ * Unknown/indeterminate outcomes are reported as `status: "unknown"` rather
+ * than being mislabeled as failures.
+ */
+type CopySkipExplanation = {
+  status: "skipped" | "unknown";
+  reason: string;
+  setting?: string;
+};
+
+/**
+ * Maps a trade rejection code to a human-readable skip explanation, including
+ * the relevant setting when it is known. Unknown codes are reported as
+ * indeterminate rather than as failures.
+ */
+function explainCopySkip(rejection: TradeRejection): CopySkipExplanation {
+  switch (rejection.code) {
+    case TRADE_ERROR_CODES.INVALID_REQUEST:
+      return {
+        status: "skipped",
+        reason: "The copied trade request was malformed and could not be processed.",
+      };
+    case TRADE_ERROR_CODES.ACCOUNT_CHANGED:
+      return {
+        status: "skipped",
+        reason:
+          "Your active wallet changed since the review was created, so the copy was skipped.",
+        setting: "active wallet",
+      };
+    case TRADE_ERROR_CODES.BALANCE_UNAVAILABLE:
+      return {
+        status: "unknown",
+        reason:
+          "Your balance could not be verified, so it is unknown whether the copy could proceed.",
+      };
+    default:
+      return {
+        status: "unknown",
+        reason:
+          "The copy was not created, but the reason could not be determined.",
+      };
+  }
+}
+
+/**
  * OpenAPI description of this route, consumed by the docs generator so the
  * published contract stays aligned with the handler below.
  */
@@ -164,6 +210,9 @@ export async function POST(req: NextRequest) {
         accountChanged: true,
         activePublicKey: order.publicKey,
         reviewedPublicKey,
+        copySkip: explainCopySkip(
+          rejectTrade(TRADE_ERROR_CODES.ACCOUNT_CHANGED, "Active wallet changed.")
+        ),
       },
       { status: 409 }
     );
