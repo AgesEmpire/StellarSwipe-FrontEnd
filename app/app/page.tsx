@@ -22,6 +22,9 @@ function parseMaxCopyAmount(raw: string | null): number {
   return parsed;
 }
 
+const HIDE_ZERO_BALANCE_KEY = "handsoff:hide-zero-balance";
+const RECENT_RECIPIENTS_KEY = "handsoff:recent-recipients";
+
 function SignalFeedSkeleton() {
   return (
     <div
@@ -33,6 +36,56 @@ function SignalFeedSkeleton() {
       {Array.from({ length: 3 }).map((_, i) => (
         <SignalCardSkeleton key={i} />
       ))}
+    </div>
+  );
+}
+
+function HideZeroBalancePreference() {
+  const [hideZeroBalance, setHideZeroBalance] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(HIDE_ZERO_BALANCE_KEY);
+      if (stored !== null) {
+        setHideZeroBalance(stored === "true");
+      }
+    } catch {
+      // Ignore storage access errors (e.g. private mode).
+    }
+    setHydrated(true);
+  }, []);
+
+  const toggle = useCallback(() => {
+    setHideZeroBalance((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(HIDE_ZERO_BALANCE_KEY, String(next));
+      } catch {
+        // Ignore storage access errors.
+      }
+      return next;
+    });
+  }, []);
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-slate-950/60 px-4 py-3">
+      <label className="flex items-center gap-2 text-sm text-slate-200">
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-sky-500"
+          checked={hideZeroBalance}
+          onChange={toggle}
+          disabled={!hydrated}
+          aria-describedby="hide-zero-balance-hint"
+        />
+        <span>Hide zero-balance issued assets</span>
+      </label>
+      <span id="hide-zero-balance-hint" className="text-xs text-slate-400">
+        {hideZeroBalance
+          ? "Zero-balance trustlines are hidden from the primary holdings view. Manage them in the management view."
+          : "Zero-balance trustlines are shown in the primary holdings view."}
+      </span>
     </div>
   );
 }
@@ -139,6 +192,8 @@ export default function AppPage() {
   return (
     <AppShell>
       <div className="space-y-4">
+        <HideZeroBalancePreference />
+        <RecentRecipientPicker onSelect={() => {}} />
         <MaxCopyAmountSetting />
         <Suspense fallback={<SwapPanelSkeleton />}>
           <LiquidityManager />

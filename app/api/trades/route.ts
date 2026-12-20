@@ -30,6 +30,13 @@ const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 
 /**
+ * Supported decimal precision for trade amounts. Stellar assets are divisible
+ * to 7 decimal places (stroops), so trade sizes are validated and normalized
+ * against this precision before submission.
+ */
+const AMOUNT_PRECISION = 7;
+
+/**
  * Per-trade maximum amount for automated copies. A source trade whose value
  * exceeds this cap is rejected so it can never be copied above the user's
  * chosen limit. Bounds keep the value positive and finite.
@@ -166,6 +173,23 @@ function errorSchema() {
 }
 
 /**
+ * Normalizes a trade amount to the supported decimal precision and reports
+ * whether rounding occurred. Returns null when the value is not a finite
+ * positive number so callers can surface actionable feedback.
+ */
+function normalizeAmount(
+  value: unknown
+): { normalized: number; rounded: boolean; original: string } | null {
+  const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (!raw) return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  const factor = 10 ** AMOUNT_PRECISION;
+  const normalized = Math.round(parsed * factor) / factor;
+  return { normalized, rounded: normalized !== parsed, original: raw };
+}
+
+/**
  * Resolves the per-trade maximum copy amount from the request, falling back to
  * the default when omitted. Returns null when the supplied value is invalid so
  * the caller can reject the request with a clear validation error.
@@ -198,6 +222,20 @@ export async function POST(req: NextRequest) {
   }
 
   const order = parsed.data;
+
+  // Validate and normalize the trade amount against the supported precision
+  // before any limit or balance checks run.
+  const amountField = (order as { amount?: unknown }).amount;
+  const normalizedAmount = normalizeAmount(amountField);
+  if (!normalizedAmount) {
+    return rejectResponse(
+      rejectTrade(
+        TRADE_ERROR_CODES.INVALID_REQUEST,
+        `Enter a positive trade amount with up to ${AMOUNT_PRECISION} decimal places.`
+      )
+    );
+  }
+  const normalizedOrder = { ...order, amount: normalizedAmount.normalized };
 
   // Guard: the active account must match the account the review was built for.
   const reviewedPublicKey = (order as { reviewedPublicKey?: unknown }).reviewedPublicKey;
@@ -249,7 +287,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const balanceRejection = checkAvailableBalance(order, availableBalance);
+  const balanceRejection = checkAvailableBalance(normalizedOrder, availableBalance);
   if (balanceRejection) return rejectResponse(balanceRejection);
 
   const tradeAmount = Number((order as { amount?: unknown }).amount ?? 0);
@@ -258,9 +296,15 @@ export async function POST(req: NextRequest) {
   return NextResponse.json(
     {
       ok: true,
-      preview: buildBalancePreview(order, availableBalance),
+      preview: buildBalancePreview(normalizedOrder, availableBalance),
       maxCopyAmount,
       exceedsMaxCopyAmount,
+      precision: {
+        decimals: AMOUNT_PRECISION,
+        rounded: normalizedAmount.rounded,
+        originalAmount: normalizedAmount.original,
+        normalizedAmount: normalizedAmount.normalized,
+      },
     },
     { status: 200 }
   );

@@ -306,6 +306,43 @@ function estimateBalances(quote: Quote) {
   };
 }
 
+/**
+ * Describe the decimal precision supported for the selected asset and the
+ * rounding that will be applied to the derived counterpart amount, so the
+ * client can disclose it before the user confirms the trade.
+ */
+function describePrecision(quote: Quote) {
+  const entered = Number(quote.amount);
+  const enteredDecimals = countDecimals(quote.amount);
+  const derivedDecimals = quote.inputMode === "asset" ? FIAT_DECIMALS : ASSET_DECIMALS;
+  const derivedAmount = quote.inputMode === "asset" ? quote.fiatAmount : quote.assetAmount;
+  const derivedSymbol = quote.inputMode === "asset" ? "USDC" : quote.asset;
+  const exactDerived = quote.inputMode === "asset" ? entered * quote.price : entered / quote.price;
+  const rounded = roundTo(exactDerived, derivedDecimals);
+  const wasRounded = Math.abs(exactDerived - rounded) > 1e-12;
+
+  return {
+    asset: quote.asset,
+    assetDecimals: ASSET_DECIMALS,
+    fiatDecimals: FIAT_DECIMALS,
+    enteredDecimals,
+    derived: {
+      symbol: derivedSymbol,
+      decimals: derivedDecimals,
+      amount: derivedAmount,
+      rounded: wasRounded,
+      note: wasRounded
+        ? `${derivedSymbol} amount rounded to ${derivedDecimals} decimal places`
+        : null,
+    },
+  };
+}
+
+function countDecimals(value: string): number {
+  const dot = value.indexOf(".");
+  return dot === -1 ? 0 : value.length - dot - 1;
+}
+
 function toResponse(quote: Quote) {
   return {
     quoteId: quote.quoteId,
@@ -324,6 +361,7 @@ function toResponse(quote: Quote) {
     slippageBps: quote.slippageBps,
     quotedAt: quote.quotedAt,
     expiresAt: quote.expiresAt,
+    precision: describePrecision(quote),
     maxTradeAmount: quote.maxTradeAmount,
     exceedsMaxTradeAmount: quote.exceedsMaxTradeAmount,
     balances: estimateBalances(quote),
