@@ -72,6 +72,28 @@ const config: Config = {
       fontFamily: {
         sans: ["var(--font-sans)", "system-ui", "sans-serif"],
       },
+
+      // ── Skeleton / shimmer ─────────────────────────────────────
+      colors: {
+        skeleton: "hsl(var(--skeleton) / <alpha-value>)",
+        "skeleton-highlight": "hsl(var(--skeleton-highlight) / <alpha-value>)",
+      },
+
+      backgroundImage: {
+        "skeleton-shimmer":
+          "linear-gradient(90deg, hsl(var(--skeleton) / 0) 0%, hsl(var(--skeleton-highlight) / 0.6) 50%, hsl(var(--skeleton) / 0) 100%)",
+      },
+
+      keyframes: {
+        shimmer: {
+          "0%": { backgroundPosition: "-200% 0" },
+          "100%": { backgroundPosition: "200% 0" },
+        },
+      },
+
+      animation: {
+        shimmer: "shimmer 1.6s ease-in-out infinite",
+      },
     },
   },
   plugins: [],
