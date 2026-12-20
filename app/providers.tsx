@@ -59,19 +59,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <PerformanceMonitoringProvider>
-        <NetworkMismatchBanner />
-        <IdleSessionGuard />
-        {children}
-      </PerformanceMonitoringProvider>
-      <ToastProvider
-        // Issue #774: bound the toast viewport so bursts of messages stack
-        // predictably instead of overlapping. The region is anchored below the
-        // fixed navigation and above primary form actions, and is scrollable
-        // when the queue exceeds the visible area.
-        // NOTE: ToastProvider currently takes no props; these intent comments
-        // remain for the follow-up that wires the options through.
-      />
+      <ToastProvider>
+        <PerformanceMonitoringProvider>
+          <NetworkMismatchBanner />
+          <IdleSessionGuard />
+          {children}
+        </PerformanceMonitoringProvider>
+      </ToastProvider>
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>
   );

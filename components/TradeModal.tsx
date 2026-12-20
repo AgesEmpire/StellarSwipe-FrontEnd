@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Info, AlertCircle } from "lucide-react";
+import { X, Info, AlertCircle, Star } from "lucide-react";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { useDemoModeStore } from "@/store/useDemoModeStore";
 import { usePositionLimitStore } from "@/store/usePositionLimitStore";
@@ -12,6 +12,8 @@ import { TransactionMemoEditor } from "@/components/trade/TransactionMemoEditor"
 import type { Memo } from "@stellar/stellar-sdk";
 import { EMPTY_MEMO_DRAFT, validateTransactionMemo, type MemoDraft } from "@/lib/trade/transactionMemo";
 import { usePriceFormat } from "@/hooks/usePriceFormat";
+import { useWatchlist } from "@/hooks/useWatchlist";
+import { toast } from "sonner";
 import {
   clearTradeDraft,
   isQuoteExpired,
@@ -88,6 +90,17 @@ export function TradeModal({
   const { enabled: positionLimitEnabled, percentage: positionLimitPercentage } =
     usePositionLimitStore();
   const fmt = usePriceFormat();
+  const { isFavorite, toggleFavorite } = useWatchlist();
+  // The swap card trades the XLM/USDC pair
+  const pairId = "XLM/USDC";
+  const pairFavorited = isFavorite(pairId);
+
+  const handleToggleFavorite = () => {
+    const added = toggleFavorite(pairId);
+    toast.success(
+      added ? `${pairId} added to watchlist` : `${pairId} removed from watchlist`
+    );
+  };
 
   // Live-region ref for announcing order-type changes to screen readers
   const liveRegionRef = useRef<HTMLSpanElement>(null);
@@ -389,14 +402,40 @@ export function TradeModal({
                   <span className="text-xs text-blue-400 font-medium">Demo Mode</span>
                 )}
               </div>
-              <button
-                onClick={onClose}
-                aria-label="Close modal (Escape)"
-                className="rounded-full p-1 text-foreground-muted hover:text-foreground hover:bg-foreground/10 transition-colors
-                  focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleToggleFavorite}
+                  aria-pressed={pairFavorited}
+                  aria-label={
+                    pairFavorited
+                      ? `Remove ${pairId} from watchlist`
+                      : `Add ${pairId} to watchlist`
+                  }
+                  title={pairFavorited ? "Remove from watchlist" : "Add to watchlist"}
+                  className={`rounded-full p-1 transition-colors
+                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface
+                    ${
+                      pairFavorited
+                        ? "text-accent-warning hover:opacity-80"
+                        : "text-foreground-muted hover:text-foreground hover:bg-foreground/10"
+                    }`}
+                >
+                  <Star
+                    size={18}
+                    aria-hidden="true"
+                    fill={pairFavorited ? "currentColor" : "none"}
+                  />
+                </button>
+                <button
+                  onClick={onClose}
+                  aria-label="Close modal (Escape)"
+                  className="rounded-full p-1 text-foreground-muted hover:text-foreground hover:bg-foreground/10 transition-colors
+                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             {/* Order type toggle */}

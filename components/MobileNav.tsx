@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, BookOpen, GitCompareArrows, Home } from "lucide-react";
+import { BarChart3, BookOpen, GitCompareArrows, Home, Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const MOBILE_LINKS = [
@@ -10,6 +10,7 @@ const MOBILE_LINKS = [
   { href: "/app", label: "Signals", icon: BarChart3 },
   { href: "/journal", label: "Journal", icon: BookOpen },
   { href: "/compare", label: "Compare", icon: GitCompareArrows },
+  { href: "/watchlist", label: "Watchlist", icon: Star },
 ];
 
 export function MobileNav() {
@@ -17,7 +18,7 @@ export function MobileNav() {
 
   return (
     <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
-      <ul className="mx-auto grid h-16 max-w-lg grid-cols-4 px-2" role="list">
+      <ul className="mx-auto grid h-16 max-w-lg grid-cols-5 px-2" role="list">
         {MOBILE_LINKS.map(({ href, label, icon: Icon }) => {
           const active = href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
           return (

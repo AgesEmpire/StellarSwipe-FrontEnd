@@ -83,6 +83,17 @@ export function NavHeader() {
             >
               Signals
             </Link>
+            <Link
+              href="/watchlist"
+              className={cn(
+                "text-sm font-medium transition-colors hover:text-accent-primary",
+                pathname === "/watchlist"
+                  ? "text-accent-primary"
+                  : "text-foreground-muted"
+              )}
+            >
+              Watchlist
+            </Link>
             <div className="flex items-center gap-2 border-l border-border pl-4">
               <KeyboardShortcutsButton
                 onClick={() => setShowKeyboardHelp(true)}
@@ -127,6 +138,15 @@ export function NavHeader() {
                 )}
               >
                 Signals
+              </Link>
+              <Link
+                href="/watchlist"
+                className={cn(
+                  "flex min-h-11 items-center rounded-lg px-3 text-sm font-medium transition-colors hover:bg-foreground/10",
+                  pathname === "/watchlist" ? "text-accent-primary" : "text-foreground-muted"
+                )}
+              >
+                Watchlist
               </Link>
               <div className="flex min-h-11 items-center px-3">
                 <KeyboardShortcutsButton

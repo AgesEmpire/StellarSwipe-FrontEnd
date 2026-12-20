@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import { Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface TokenArtworkProps {
@@ -172,6 +173,59 @@ function hashString(value: string): number {
     hash |= 0;
   }
   return hash;
+}
+
+interface FavoriteStarButtonProps {
+  /** Whether the pair is currently in the watchlist. */
+  isFavorite: boolean;
+  /** Called when the user toggles the favorite state. */
+  onToggle: () => void;
+  /** Accessible name of the pair, e.g. "XLM/USDC". */
+  pairLabel: string;
+  /** Additional classes forwarded to the button. */
+  className?: string;
+}
+
+/**
+ * FavoriteStarButton — accessible star toggle for token pair rows and the
+ * swap card header. Exposes `aria-pressed` so assistive tech can announce
+ * the current watchlist state.
+ */
+export function FavoriteStarButton({
+  isFavorite,
+  onToggle,
+  pairLabel,
+  className,
+}: FavoriteStarButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        onToggle();
+      }}
+      aria-pressed={isFavorite}
+      aria-label={
+        isFavorite
+          ? `Remove ${pairLabel} from watchlist`
+          : `Add ${pairLabel} to watchlist`
+      }
+      title={isFavorite ? "Remove from watchlist" : "Add to watchlist"}
+      className={cn(
+        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
+        "hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        isFavorite ? "text-amber-400" : "text-muted-foreground",
+        className
+      )}
+    >
+      <Star
+        className="h-4 w-4"
+        fill={isFavorite ? "currentColor" : "none"}
+        aria-hidden="true"
+      />
+    </button>
+  );
 }
 
 /** Deterministic HSL colour derived from a symbol string. */
