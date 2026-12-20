@@ -21,6 +21,7 @@ import { ToastViewport } from "@/components/ToastViewport";
 import { DesktopNavRail } from "@/components/DesktopNavRail";
 import { DemoModeIndicator } from "@/components/DemoModeIndicator";
 import { WalletProvider } from "@/components/WalletProvider";
+import { ErrorBoundaryProvider } from "@/app/error-boundary-wrapper";
 import { CopyTradingPauseControl } from "@/components/CopyTradingPauseControl";
 
 // Dev-only overlays (~950 lines combined) render null in production but were
@@ -147,16 +148,19 @@ export default function RootLayout({
         />
       </head>
       <body className="antialiased">
-        <Providers>
-          {/* Wallet connection state (Freighter & Albedo) is provided app-wide
-              so the navbar and any page can read the connected public key. */}
-          <WalletProvider>
-            {/* Router context (React Router v6) wraps the whole shell so the
-                navbar, nav rail, and page content share one location/route
-                state. The Next.js App Router still owns file-based routing;
-                this provider only mirrors it for client-side route awareness
-                (active link highlighting, auth guards, 404 fallback). */}
-            <AppRouterProvider>
+        {/* App-root error boundary: catches render errors that escape route-level
+            error.tsx (providers, navbar, wallet). Falls back to a retry UI. */}
+        <ErrorBoundaryProvider>
+          <Providers>
+            {/* Wallet connection state (Freighter & Albedo) is provided app-wide
+                so the navbar and any page can read the connected public key. */}
+            <WalletProvider>
+              {/* Router context (React Router v6) wraps the whole shell so the
+                  navbar, nav rail, and page content share one location/route
+                  state. The Next.js App Router still owns file-based routing;
+                  this provider only mirrors it for client-side route awareness
+                  (active link highlighting, auth guards, 404 fallback). */}
+              <AppRouterProvider>
               {/* Skip link — visually hidden until focused; lets keyboard users bypass nav */}
               <a href="#main-content" className="skip-link">
                 Skip to main content
@@ -194,6 +198,7 @@ export default function RootLayout({
             </AppRouterProvider>
           </WalletProvider>
         </Providers>
+        </ErrorBoundaryProvider>
       </body>
     </html>
   );
