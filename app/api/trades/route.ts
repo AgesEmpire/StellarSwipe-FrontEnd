@@ -29,6 +29,15 @@ const STELLAR_EXPERT_URL: string =
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 
+/**
+ * Per-trade maximum amount for automated copies. A source trade whose value
+ * exceeds this cap is rejected so it can never be copied above the user's
+ * chosen limit. Bounds keep the value positive and finite.
+ */
+const DEFAULT_MAX_COPY_AMOUNT = 1000;
+const MIN_MAX_COPY_AMOUNT = 0.0000001;
+const MAX_MAX_COPY_AMOUNT = 1_000_000_000;
+
 /** A single row in the user's activity feed. */
 type ActivityEntry = {
   id: string;
@@ -120,6 +129,8 @@ export const openapi = {
               unavailable: { type: "array", items: { type: "string" } },
             },
           },
+          maxCopyAmount: { type: "number" },
+          exceedsMaxCopyAmount: { type: "boolean" },
         },
       },
     },
@@ -152,6 +163,19 @@ function errorSchema() {
       message: { type: "string" },
     },
   };
+}
+
+/**
+ * Resolves the per-trade maximum copy amount from the request, falling back to
+ * the default when omitted. Returns null when the supplied value is invalid so
+ * the caller can reject the request with a clear validation error.
+ */
+function resolveMaxCopyAmount(raw: unknown): number | null {
+  if (raw === undefined || raw === null) return DEFAULT_MAX_COPY_AMOUNT;
+  const value = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(value)) return null;
+  if (value < MIN_MAX_COPY_AMOUNT || value > MAX_MAX_COPY_AMOUNT) return null;
+  return value;
 }
 
 /**
@@ -194,6 +218,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Validate the editable per-trade maximum copy amount.
+  const maxCopyAmount = resolveMaxCopyAmount(
+    (order as { maxCopyAmount?: unknown }).maxCopyAmount
+  );
+  if (maxCopyAmount === null) {
+    return rejectResponse(
+      rejectTrade(
+        TRADE_ERROR_CODES.INVALID_REQUEST,
+        `maxCopyAmount must be a positive number between ${MIN_MAX_COPY_AMOUNT} and ${MAX_MAX_COPY_AMOUNT}.`
+      )
+    );
+  }
+
   const limitRejection = checkTradeLimits(order, APP_NETWORK);
   if (limitRejection) return rejectResponse(limitRejection);
 
@@ -215,8 +252,16 @@ export async function POST(req: NextRequest) {
   const balanceRejection = checkAvailableBalance(order, availableBalance);
   if (balanceRejection) return rejectResponse(balanceRejection);
 
+  const tradeAmount = Number((order as { amount?: unknown }).amount ?? 0);
+  const exceedsMaxCopyAmount = Number.isFinite(tradeAmount) && tradeAmount > maxCopyAmount;
+
   return NextResponse.json(
-    { ok: true, preview: buildBalancePreview(order, availableBalance) },
+    {
+      ok: true,
+      preview: buildBalancePreview(order, availableBalance),
+      maxCopyAmount,
+      exceedsMaxCopyAmount,
+    },
     { status: 200 }
   );
 }

@@ -27,6 +27,12 @@ const ASSET_DECIMALS = 7;
 const FIAT_DECIMALS = 2;
 const MIN_AMOUNT = 0.0000001;
 
+// Per-trade maximum amount (in fiat/USDC) for automated copies. A source
+// trade whose value exceeds this cap is flagged so the review step can mark
+// it clearly instead of silently copying an oversized trade.
+const DEFAULT_MAX_TRADE_AMOUNT = 1000;
+const MAX_TRADE_AMOUNT_LIMIT = 1_000_000;
+
 // Reference price of each asset in USDC. Missing entry => market unavailable.
 const REFERENCE_PRICES: Partial<Record<(typeof SUPPORTED_ASSETS)[number], number>> = {
   XLM: 0.12,
@@ -67,6 +73,14 @@ const quoteRequestSchema = z.object({
       fiat: z.string().trim().regex(amountPattern).optional(),
     })
     .optional(),
+  // Optional per-trade cap (fiat/USDC) configured in settings. When omitted
+  // the default cap applies. Must be a positive number within sensible bounds.
+  maxTradeAmount: z
+    .number()
+    .finite()
+    .gt(0, "Maximum trade amount must be greater than 0")
+    .lte(MAX_TRADE_AMOUNT_LIMIT, `Maximum trade amount must be at most ${MAX_TRADE_AMOUNT_LIMIT}`)
+    .optional(),
 });
 
 type Quote = z.infer<typeof quoteRequestSchema> & {
@@ -79,6 +93,8 @@ type Quote = z.infer<typeof quoteRequestSchema> & {
   slippageBps: number;
   quotedAt: number;
   expiresAt: number;
+  maxTradeAmount: number;
+  exceedsMaxTradeAmount: boolean;
 };
 
 const quotes = new Map<string, Quote>();
@@ -169,6 +185,8 @@ export async function POST(req: NextRequest) {
   }
 
   const total = assetAmount * price;
+  const maxTradeAmount = request.maxTradeAmount ?? DEFAULT_MAX_TRADE_AMOUNT;
+  const exceedsMaxTradeAmount = total > maxTradeAmount;
   const now = Date.now();
   const quote: Quote = {
     ...request,
@@ -181,6 +199,8 @@ export async function POST(req: NextRequest) {
     slippageBps: SLIPPAGE_BPS,
     quotedAt: now,
     expiresAt: now + QUOTE_TTL_MS,
+    maxTradeAmount,
+    exceedsMaxTradeAmount,
   };
   quotes.set(quote.quoteId, quote);
 
@@ -293,6 +313,8 @@ function toResponse(quote: Quote) {
     direction: quote.direction,
     inputMode: quote.inputMode,
     amount: quote.amount,
+    network: quote.network,
+    wallet: quote.wallet,
     percent: quote.percent,
     price: quote.price,
     assetAmount: quote.assetAmount,
@@ -302,6 +324,8 @@ function toResponse(quote: Quote) {
     slippageBps: quote.slippageBps,
     quotedAt: quote.quotedAt,
     expiresAt: quote.expiresAt,
+    maxTradeAmount: quote.maxTradeAmount,
+    exceedsMaxTradeAmount: quote.exceedsMaxTradeAmount,
     balances: estimateBalances(quote),
   };
 }

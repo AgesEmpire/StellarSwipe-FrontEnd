@@ -18,13 +18,17 @@ import {
   type AnalyticsViewSnapshot,
 } from "@/store/useSavedAnalyticsViewStore";
 
+// Reserve fixed-height placeholders so lazy chart chunks never cause layout shift.
+const CHART_PLACEHOLDER_CLASS = "animate-pulse h-48 bg-white/10 rounded";
+const DASHBOARD_PLACEHOLDER_CLASS = "animate-pulse h-64 bg-white/10 rounded";
+
 const PortfolioAllocationChart = dynamic(
   () =>
     import("@/components/chart/PortfolioAllocationChart").then((mod) => ({
       default: mod.PortfolioAllocationChart,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <div className={CHART_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -35,7 +39,7 @@ const PnLWidget = dynamic(
       default: mod.PnLWidget,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <div className={CHART_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -46,7 +50,7 @@ const PerformanceDashboard = dynamic(
       (m) => m.PerformanceDashboard
     ),
   {
-    loading: () => <div className="animate-pulse h-64 bg-white/10 rounded" />,
+    loading: () => <div className={DASHBOARD_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -361,15 +365,20 @@ function AnalyticsPageInner() {
     router.replace(`${pathname}${serializeAnalyticsRange(range)}`);
   };
 
-  // Historical balance snapshots (#1265) — populated from available history.
-  const [historicalSnapshots] = useState<HistoricalBalanceSnapshot[]>([]);
-
+        <HistoricalBalanceSnapshotPanel snapshots={historicalSnapshots} />
   return (
     <RouteErrorBoundary>
       <div className="space-y-6">
         <RouteBreadcrumb />
-        <HistoricalBalanceSnapshotPanel snapshots={historicalSnapshots} />
+  // Historical balance snapshots (#1265) — populated from available history.
+  const [historicalSnapshots] = useState<HistoricalBalanceSnapshot[]>([]);
         <DateRangePicker value={customRange} onChange={updateCustomRange} />
+        <SavedViewTabs />
+        <PeriodComparisonWidget granularity={granularity} onGranularityChange={setGranularity} />
+        <PortfolioAllocationChart />
+        <PnLWidget />
+        <PerformanceDashboard />
+        <PnLShareCardGenerator />
       </div>
     </RouteErrorBoundary>
   );
