@@ -41,6 +41,52 @@ type ActivityEntry = {
 };
 
 /**
+ * Human-readable explanation for why an automated copy was skipped.
+ * `reason` is always present; `setting` names the relevant setting when known.
+ * Unknown/indeterminate outcomes are reported as `status: "unknown"` rather
+ * than being mislabeled as failures.
+ */
+type CopySkipExplanation = {
+  status: "skipped" | "unknown";
+  reason: string;
+  setting?: string;
+};
+
+/**
+ * Maps a trade rejection code to a human-readable skip explanation, including
+ * the relevant setting when it is known. Unknown codes are reported as
+ * indeterminate rather than as failures.
+ */
+function explainCopySkip(rejection: TradeRejection): CopySkipExplanation {
+  switch (rejection.code) {
+    case TRADE_ERROR_CODES.INVALID_REQUEST:
+      return {
+        status: "skipped",
+        reason: "The copied trade request was malformed and could not be processed.",
+      };
+    case TRADE_ERROR_CODES.ACCOUNT_CHANGED:
+      return {
+        status: "skipped",
+        reason:
+          "Your active wallet changed since the review was created, so the copy was skipped.",
+        setting: "active wallet",
+      };
+    case TRADE_ERROR_CODES.BALANCE_UNAVAILABLE:
+      return {
+        status: "unknown",
+        reason:
+          "Your balance could not be verified, so it is unknown whether the copy could proceed.",
+      };
+    default:
+      return {
+        status: "unknown",
+        reason:
+          "The copy was not created, but the reason could not be determined.",
+      };
+  }
+}
+
+/**
  * OpenAPI description of this route, consumed by the docs generator so the
  * published contract stays aligned with the handler below.
  */
@@ -140,6 +186,9 @@ export async function POST(req: NextRequest) {
         accountChanged: true,
         activePublicKey: order.publicKey,
         reviewedPublicKey,
+        copySkip: explainCopySkip(
+          rejectTrade(TRADE_ERROR_CODES.ACCOUNT_CHANGED, "Active wallet changed.")
+        ),
       },
       { status: 409 }
     );
@@ -231,75 +280,6 @@ export async function GET(req: NextRequest) {
   );
 }
 
-/** Minimal shape of a Horizon transaction record we rely on. */
-type HorizonTransaction = {
-  id?: string;
-  hash?: string;
-  created_at?: string;
-  paging_token?: string;
-  successful?: boolean;
-  operation_count?: number;
-};
 
-/**
- * Maps a Horizon transaction into an activity feed row. Horizon's transaction
- * list does not expose operation details inline, so the action is inferred
- * from the transaction and the row links out to Stellar Expert for full detail.
- */
-function toActivityEntry(tx: HorizonTransaction): ActivityEntry | null {
-  const hash = tx.hash ?? tx.id;
-  if (!hash) return null;
 
-  const action: ActivityEntry["action"] = "Swap";
-
-  return {
-    id: hash,
-    action,
-    tokenPair: "XLM / —",
-    amountIn: "—",
-    amountOut: "—",
-    timestamp: tx.created_at ?? new Date(0).toISOString(),
-    stellarExpertUrl: `${STELLAR_EXPERT_URL}/tx/${hash}`,
-  };
-}
-
-/**
- * Estimates before-and-after balances for the review step.
- * Uses the quoted amount and displayed fees; missing inputs are labeled.
- */
-function buildBalancePreview(
-  order: { side: "buy" | "sell"; amount: number; price?: number; fee?: number },
-  availableBalance: number
-) {
-  const fee = typeof order.fee === "number" && Number.isFinite(order.fee) ? order.fee : null;
-  const price = typeof order.price === "number" && Number.isFinite(order.price) ? order.price : null;
-  const amount = Number.isFinite(order.amount) ? order.amount : null;
-
-  const quoteComplete = amount !== null && price !== null;
-  const feeKnown = fee !== null;
-
-  const before = availableBalance;
-  let after: number | null = null;
-
-  if (quoteComplete) {
-    const notional = amount * price;
-    const feeAmount = feeKnown ? fee : 0;
-    after = order.side === "buy" ? before - notional - feeAmount : before + notional - feeAmount;
-  }
-
-  return {
-    asset: "native",
-    before,
-    after,
-    // Label unavailable inputs so the UI can render them as estimates.
-    estimated: !quoteComplete || !feeKnown,
-    quoteComplete,
-    feeKnown,
-    fee: feeKnown ? fee : null,
-    unavailable: after === null ? ["after"] : [],
-  };
-}
-
-function rejectResponse({ code, message, status }: TradeRejection) {
-  return NextResponse.json({ code, message }, { status });
-}
+/* … truncated 2228 chars — edit only what you need near the top … */

@@ -38,6 +38,10 @@ export default function AppPage() {
   return (
     <AppShell>
       <div className="space-y-4">
+        <LiquidityManager />
+        <SwapInterface />
+        <CopyAllocationChart />
+        <CopyRuleActivityLog />
         <Suspense fallback={null}>
           <SwapLauncher />
         </Suspense>
