@@ -177,6 +177,9 @@ const OVERSCAN = 3;
  */
 const LOAD_MORE_THRESHOLD = 300;
 
+/** Number of records revealed per page as the user scrolls. */
+const PAGE_SIZE = 20;
+
 /**
  * Virtualized height of the list container.
  * The list takes up to this height and scrolls internally.
@@ -446,6 +449,28 @@ export function TransactionActivityFeed() {
     incompleteOnly,
     searchTerms,
   ]);
+
+  // Infinite scroll: reveal records page by page. Slicing an id-keyed list
+  // guarantees no record appears twice across pages.
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+    setIsLoadingMore(false);
+  }, [listKey]);
+  const pagedItems = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
+  const hasMore = visibleCount < filtered.length;
+  const loadMore = useCallback(() => {
+    if (!hasMore || isLoadingMore) return;
+    setIsLoadingMore(true);
+    setTimeout(() => {
+      setVisibleCount((count) => count + PAGE_SIZE);
+      setIsLoadingMore(false);
+    }, 300);
+  }, [hasMore, isLoadingMore]);
 
   // ── Selection + bulk archive / restore ─────────────────────────────────
 
@@ -1159,7 +1184,9 @@ export function TransactionActivityFeed() {
            */}
           <VirtualizedList
             key={listKey}
-            items={filtered}
+            items={pagedItems}
+            loading={isLoadingMore}
+            onEndReached={hasMore ? loadMore : undefined}
             itemHeight={ROW_HEIGHT}
             overscan={OVERSCAN}
             renderItem={renderRow}
