@@ -8,22 +8,46 @@ import { cn } from "@/lib/utils";
 import { KeyboardShortcutsButton } from "@/components/KeyboardShortcutsButton";
 import { KeyboardShortcutsHelpModal } from "@/components/KeyboardShortcutsHelpModal";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
+import { CommandPalette } from "@/components/CommandPalette";
+import { useThemeStore } from "@/store/useThemeStore";
 
 export function NavHeader() {
   const pathname = usePathname();
   const [showKeyboardHelp, setShowKeyboardHelp] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showTokenSearch, setShowTokenSearch] = useState(false);
+  const { toggle: toggleTheme } = useThemeStore();
 
   // Close the mobile menu whenever the route changes
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [pathname]);
 
-  // Register keyboard shortcut for "?" to toggle the help modal
+  // Power-user keyboard shortcuts (#1199).
+  // Disabled automatically while focus is inside an input/textarea/select
+  // (handled centrally in useKeyboardShortcuts).
   useKeyboardShortcuts([
     {
       key: "?",
       callback: () => setShowKeyboardHelp((open) => !open),
+    },
+    {
+      // "/" opens the token/command search modal
+      key: "/",
+      callback: () => setShowTokenSearch(true),
+    },
+    {
+      // "S" focuses the swap amount input if a swap surface is mounted
+      key: "s",
+      callback: () => {
+        const input = document.getElementById("swap-amount-input");
+        if (input instanceof HTMLElement) input.focus();
+      },
+    },
+    {
+      // "T" toggles light/dark theme
+      key: "t",
+      callback: () => toggleTheme(),
     },
   ]);
 
@@ -140,6 +164,11 @@ export function NavHeader() {
       <KeyboardShortcutsHelpModal
         open={showKeyboardHelp}
         onClose={() => setShowKeyboardHelp(false)}
+      />
+
+      <CommandPalette
+        open={showTokenSearch}
+        onClose={() => setShowTokenSearch(false)}
       />
     </>
   );

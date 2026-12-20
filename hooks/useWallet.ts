@@ -11,6 +11,8 @@ export interface WalletState {
   walletType: WalletType | null;
   error: string | null;
   connecting: boolean;
+  /** True until the persisted wallet has been read on the client. */
+  hydrated: boolean;
 }
 
 const STORAGE_KEY = 'stellarswipe.wallet';
@@ -99,6 +101,7 @@ export function useWallet() {
     walletType: null,
     error: null,
     connecting: false,
+    hydrated: false,
   });
 
   useEffect(() => {
@@ -110,7 +113,10 @@ export function useWallet() {
         walletType: persisted.walletType,
         error: null,
         connecting: false,
+        hydrated: true,
       });
+    } else {
+      setState((prev) => ({ ...prev, hydrated: true }));
     }
   }, []);
 
@@ -125,6 +131,7 @@ export function useWallet() {
         walletType,
         error: null,
         connecting: false,
+        hydrated: true,
       });
       toast.success(`Wallet connected: ${truncateKey(publicKey)}`);
       return publicKey;
@@ -136,6 +143,7 @@ export function useWallet() {
         walletType: null,
         error: message,
         connecting: false,
+        hydrated: true,
       });
       toast.error(message);
       return null;
@@ -150,6 +158,7 @@ export function useWallet() {
       walletType: null,
       error: null,
       connecting: false,
+      hydrated: true,
     });
     toast.info('Wallet disconnected.');
   }, [toast]);
@@ -161,6 +170,10 @@ export function useWallet() {
   return {
     ...state,
     truncatedPublicKey: state.publicKey ? truncateKey(state.publicKey) : null,
+    /** True while a wallet connection request is in flight (use to show skeletons). */
+    isConnecting: state.connecting,
+    /** True once persisted wallet state has been read on the client. */
+    isHydrated: state.hydrated,
     connect,
     disconnect,
     clearError,

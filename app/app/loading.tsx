@@ -40,6 +40,28 @@ export default function AppLoading() {
               <div className="h-12 w-full animate-pulse rounded-2xl bg-surface-high" />
             </div>
             <div className="rounded-3xl border border-white/10 bg-slate-950/80 p-4 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="h-6 w-40 animate-pulse rounded-lg bg-surface-high" />
+                <div className="h-8 w-20 animate-pulse rounded-lg bg-surface-high" />
+              </div>
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="h-5 w-24 animate-pulse rounded bg-surface-high" />
+                    <div className="h-5 w-16 animate-pulse rounded bg-surface-high" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    <div className="h-4 w-full animate-pulse rounded bg-surface-high" />
+                    <div className="h-4 w-full animate-pulse rounded bg-surface-high" />
+                    <div className="h-4 w-full animate-pulse rounded bg-surface-high" />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="rounded-3xl border border-white/10 bg-slate-950/80 p-4 sm:p-6 space-y-4">
               {Array.from({ length: 2 }).map((_, i) => (
                 <SignalCardSkeleton key={i} />
               ))}
