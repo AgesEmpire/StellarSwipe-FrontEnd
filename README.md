@@ -310,3 +310,12 @@ Both runners execute automatically in CI on every push/PR. The **Test (Jest)** s
 1. Bump the default version in the NestJS bootstrap (`app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' })`).
 2. Annotate controllers/handlers with `@Version('2')` where the new version applies.
 3. Add e2e coverage for the new version alongside the existing default/explicit/unsupported cases.
+
+<!-- handsoff-issue-1255 -->
+- #1255: Show progress and recovery actions during trustline creation
+
+<!-- handsoff-issue-1256 -->
+- #1256: Display issuer authorization controls in asset details
+
+<!-- handsoff-issue-1257 -->
+- #1257: Add issuer-based filters to asset search results

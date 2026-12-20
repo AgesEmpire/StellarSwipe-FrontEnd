@@ -147,6 +147,95 @@ export function exportFilename(now: Date, count: number): string {
   return `journal-export-${count}-entries-${stamp}.json`;
 }
 
+export function csvExportFilename(now: Date, count: number): string {
+  const stamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  return `journal-export-${count}-entries-${stamp}.csv`;
+}
+
+/** Escapes a value for a CSV cell per RFC 4180 (quotes fields containing commas, quotes, or newlines). */
+function csvCell(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  const str = Array.isArray(value) ? value.join(";") : String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Builds a CSV export for exactly the given (selected) entries, using the
+ * same documented field set as the JSON export. An empty selection and any
+ * generation failure are returned as explicit errors; the function never
+ * throws.
+ */
+export function generateJournalExportCsv(
+  selected: readonly TransactionHistoryItem[],
+  now: Date = new Date()
+): JournalExportResult {
+  if (selected.length === 0) {
+    return { ok: false, reason: "empty-selection", message: "Select at least one entry to export." };
+  }
+  try {
+    const headers = JOURNAL_EXPORT_FIELDS.map((field) => field.name);
+    const rows = selected.map((entry) => {
+      const exportEntry = toExportEntry(entry) as Record<string, unknown>;
+      return headers.map((header) => csvCell(exportEntry[header])).join(",");
+    });
+    const csv = [headers.join(","), ...rows].join("\r\n");
+    return { ok: true, json: csv, filename: csvExportFilename(now, selected.length), count: selected.length };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: "generation-failed",
+      message: error instanceof Error ? `Could not generate the CSV export: ${error.message}` : "Could not generate the CSV export.",
+    };
+  }
+}
+
+/**
+ * Generates the CSV export and hands it to the browser as a download. A
+ * blocked or unsupported download is reported as an explicit failure so
+ * callers never announce success for a file the user did not receive.
+ */
+export function downloadJournalExportCsv(
+  selected: readonly TransactionHistoryItem[],
+  now: Date = new Date()
+): JournalExportDownloadResult {
+  const result = generateJournalExportCsv(selected, now);
+  if (!result.ok) return result;
+
+  try {
+    if (typeof document === "undefined" || typeof URL?.createObjectURL !== "function") {
+      return {
+        ok: false,
+        reason: "download-blocked",
+        message: "Downloads are not supported in this browser. Try a different browser.",
+      };
+    }
+    const blob = new Blob([result.json], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    try {
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = result.filename;
+      anchor.rel = "noopener";
+      anchor.click();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    return { ok: true, filename: result.filename, count: result.count };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: "download-blocked",
+      message:
+        error instanceof Error
+          ? error.message
+          : "The download was blocked. Allow downloads for this site and try again.",
+    };
+  }
+}
+
 /**
  * Builds the JSON export for exactly the given (selected) entries. An empty
  * selection and any generation failure are returned as explicit errors; the

@@ -70,6 +70,27 @@ export const SETTINGS_INDEX: SettingsSearchEntry[] = [
     keywords: ["usd", "eur", "money", "p&l", "price"],
   },
   {
+    id: "setting-wallet-balances",
+    label: "Wallet balances",
+    section: "Connected wallets",
+    sectionId: "prefs-wallets",
+    keywords: ["compare", "xlm", "holdings"],
+  },
+  {
+    id: "setting-wallet-identity",
+    label: "QR identity card",
+    section: "Connected wallets",
+    sectionId: "prefs-wallets",
+    keywords: ["wallet", "share", "download public address"],
+  },
+  {
+    id: "setting-recipient-labels",
+    label: "Recipient labels",
+    section: "Recipient labels",
+    sectionId: "prefs-recipients",
+    keywords: ["wallet address", "contacts", "address book", "stellar"],
+  },
+  {
     id: "setting-language",
     label: "App language",
     section: "Language",

@@ -1,10 +1,26 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { SignalFeedServer } from "@/components/signal/SignalFeedServer";
 import { SignalCardSkeleton } from "@/components/SignalCardSkeleton";
 import { TransactionHistory } from "@/components/history/TransactionHistory";
+import { TokenSwapModal } from "@/components/trade/TokenSwapModal";
+import { Button } from "@/components/ui/button";
+
+const LiquidityManager = lazy(() => import("@/components/LiquidityManager"));
+const SwapInterface = lazy(() => import("@/components/SwapInterface"));
+
+const MAX_COPY_AMOUNT_STORAGE_KEY = "handsoff:maxCopyAmount";
+const DEFAULT_MAX_COPY_AMOUNT = 1000;
+
+function parseMaxCopyAmount(raw: string | null): number {
+  if (raw === null) return DEFAULT_MAX_COPY_AMOUNT;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_MAX_COPY_AMOUNT;
+  return parsed;
+}
 
 const HIDE_ZERO_BALANCE_KEY = "handsoff:hide-zero-balance";
 const RECENT_RECIPIENTS_KEY = "handsoff:recent-recipients";
@@ -74,200 +90,128 @@ function HideZeroBalancePreference() {
   );
 }
 
-type RecentRecipient = {
-  address: string;
-  label: string;
-};
-
-function shortenAddress(address: string): string {
-  if (address.length <= 12) return address;
-  return `${address.slice(0, 6)}…${address.slice(-4)}`;
-}
-
-function RecentRecipientPicker({
-  onSelect,
-}: {
-  onSelect: (address: string) => void;
-}) {
-  const [recipients, setRecipients] = useState<RecentRecipient[]>([]);
-  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(RECENT_RECIPIENTS_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          setRecipients(
-            parsed.filter(
-              (item): item is RecentRecipient =>
-                item &&
-                typeof item.address === "string" &&
-                typeof item.label === "string"
-            )
-          );
-        }
-      }
-    } catch {
-      // Ignore storage access errors.
-    }
-  }, []);
-
-  const removeRecipient = useCallback((address: string) => {
-    setRecipients((prev) => {
-      const next = prev.filter((item) => item.address !== address);
-      try {
-        window.localStorage.setItem(RECENT_RECIPIENTS_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage access errors.
-      }
-      return next;
-    });
-  }, []);
-
-  const toggleReveal = useCallback((address: string) => {
-    setRevealed((prev) => ({ ...prev, [address]: !prev[address] }));
-  }, []);
-
-  if (recipients.length === 0) return null;
-
+function SwapPanelSkeleton() {
   return (
-    <div className="rounded-2xl border border-white/10 bg-slate-950/60 px-4 py-3">
-      <p className="mb-2 text-sm font-medium text-slate-200">Recent recipients</p>
-      <ul className="space-y-2">
-        {recipients.map((recipient) => {
-          const isRevealed = Boolean(revealed[recipient.address]);
-          return (
-            <li
-              key={recipient.address}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2"
-            >
-              <div className="min-w-0">
-                <p className="text-sm text-slate-100">{recipient.label}</p>
-                <p className="break-all font-mono text-xs text-slate-400">
-                  {isRevealed
-                    ? recipient.address
-                    : shortenAddress(recipient.address)}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => toggleReveal(recipient.address)}
-                  className="rounded-lg border border-white/10 px-2 py-1 text-xs text-slate-200 hover:bg-white/5"
-                  aria-label={
-                    isRevealed
-                      ? `Hide full address for ${recipient.label}`
-                      : `Reveal full address for ${recipient.label}`
-                  }
-                >
-                  {isRevealed ? "Hide" : "Reveal"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelect(recipient.address)}
-                  className="rounded-lg border border-sky-500/40 px-2 py-1 text-xs text-sky-300 hover:bg-sky-500/10"
-                >
-                  Use
-                </button>
-                <button
-                  type="button"
-                  onClick={() => removeRecipient(recipient.address)}
-                  className="rounded-lg border border-white/10 px-2 py-1 text-xs text-rose-300 hover:bg-rose-500/10"
-                  aria-label={`Remove ${recipient.label} from recent recipients`}
-                >
-                  Remove
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+    <div
+      className="rounded-3xl border border-white/10 bg-slate-950/80 p-4 sm:p-6 space-y-4"
+      role="status"
+      aria-label="Loading swap interface"
+    >
+      <span className="sr-only">Loading swap interface…</span>
+      <div className="h-10 w-full rounded-xl bg-white/5" />
+      <div className="h-10 w-full rounded-xl bg-white/5" />
+      <div className="h-12 w-full rounded-xl bg-white/5" />
     </div>
   );
 }
 
-type AssetIssuerMetadata = {
-  issuerDomain?: string | null;
-  issuerWebsite?: string | null;
-  verificationStatus?: "verified" | "unverified" | null;
-  verificationContext?: string | null;
-};
+function MaxCopyAmountSetting() {
+  const [value, setValue] = useState<string>(String(DEFAULT_MAX_COPY_AMOUNT));
+  const [error, setError] = useState<string | null>(null);
 
-function getSafeExternalUrl(value: string | null | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(MAX_COPY_AMOUNT_STORAGE_KEY);
+      setValue(String(parseMaxCopyAmount(stored)));
+    } catch {
+      // ignore storage access errors
+    }
+  }, []);
 
-function AssetIssuerDetails({ metadata }: { metadata?: AssetIssuerMetadata | null }) {
-  const issuerDomain = metadata?.issuerDomain?.trim() || null;
-  const websiteUrl = getSafeExternalUrl(metadata?.issuerWebsite);
-  const verificationStatus = metadata?.verificationStatus ?? null;
-  const verificationContext = metadata?.verificationContext?.trim() || null;
-
-  if (!issuerDomain && !websiteUrl && !verificationStatus && !verificationContext) {
-    return null;
-  }
+  const handleChange = (next: string) => {
+    setValue(next);
+    const parsed = Number(next);
+    if (!next.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+      setError("Enter a positive amount greater than 0.");
+      return;
+    }
+    if (parsed > 1_000_000) {
+      setError("Maximum copy amount cannot exceed 1,000,000.");
+      return;
+    }
+    setError(null);
+    try {
+      window.localStorage.setItem(MAX_COPY_AMOUNT_STORAGE_KEY, String(parsed));
+    } catch {
+      // ignore storage access errors
+    }
+  };
 
   return (
-    <div className="mt-2 space-y-1 text-xs text-slate-400">
-      {issuerDomain && (
-        <p>
-          Issuer domain: <span className="text-slate-200">{issuerDomain}</span>
-        </p>
-      )}
-      {websiteUrl && (
-        <p>
-          Issuer website:{" "}
-          <a
-            href={websiteUrl}
-            target="_blank"
-            rel="noopener noreferrer external"
-            className="text-sky-400 underline underline-offset-2 hover:text-sky-300"
-          >
-            {websiteUrl}
-            <span className="sr-only"> (opens in a new tab)</span>
-            <span aria-hidden="true"> ↗</span>
-          </a>
-        </p>
-      )}
-      {verificationStatus === "verified" && (
-        <p className="text-emerald-400">
-          Verification: verified
-          {verificationContext ? ` — ${verificationContext}` : ""}
-        </p>
-      )}
-      {verificationStatus === "unverified" && (
-        <p>
-          Verification: unverified
-          {verificationContext ? ` — ${verificationContext}` : ""}
-        </p>
-      )}
-      {!verificationStatus && verificationContext && (
-        <p>Verification context: {verificationContext}</p>
-      )}
-    </div>
+    <section
+      className="rounded-3xl border border-white/10 bg-slate-950/80 p-4 sm:p-6"
+      aria-label="Maximum amount per copied trade"
+    >
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-sm font-semibold text-white">
+            Maximum amount per copied trade
+          </h2>
+          <p className="text-xs text-slate-400">
+            Signals above this value will be marked and capped before copying.
+          </p>
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="max-copy-amount" className="sr-only">
+            Maximum amount per copied trade
+          </label>
+          <input
+            id="max-copy-amount"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step="any"
+            value={value}
+            onChange={(e) => handleChange(e.target.value)}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "max-copy-amount-error" : undefined}
+            className="w-40 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-white/30"
+          />
+          {error ? (
+            <p id="max-copy-amount-error" className="text-xs text-rose-400">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+  const [holdings] = useState<Holding[]>([]);
+  const [balanceSnapshots] = useState<BalanceSnapshot[]>([]);
+  const [signalFeedKey] = useState(0);
   );
 }
 
 export default function AppPage() {
+  const [holdings] = useState<Holding[]>([]);
+  const [balanceSnapshots] = useState<BalanceSnapshot[]>([]);
+  const [signalFeedKey] = useState(0);
+
   return (
     <AppShell>
       <div className="space-y-4">
         <HideZeroBalancePreference />
         <RecentRecipientPicker onSelect={() => {}} />
-        <LiquidityManager />
-        <SwapInterface />
-        <Suspense fallback={<SignalFeedSkeleton />}>
+        <MaxCopyAmountSetting />
+        <Suspense fallback={<SwapPanelSkeleton />}>
+          <LiquidityManager />
+        </Suspense>
+        <Suspense fallback={<SwapPanelSkeleton />}>
+          <SwapInterface />
+        </Suspense>
+        <CopyAllocationChart />
+        <CopyRuleActivityLog />
+        <Suspense fallback={null}>
+          <SwapLauncher />
+        </Suspense>
+        <Suspense fallback={<SignalFeedSkeleton />} key={signalFeedKey}>
           <SignalFeedServer />
         </Suspense>
       </div>
+      <PortfolioHoldings holdings={holdings} />
+      <HistoricalBalanceSnapshot snapshots={balanceSnapshots} />
       <section className="mt-6" aria-label="Transaction history">
         <TransactionHistory />
       </section>
