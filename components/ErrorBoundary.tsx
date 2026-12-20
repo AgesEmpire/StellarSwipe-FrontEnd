@@ -36,6 +36,8 @@ export class ErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     this.setState({ error, errorInfo });
 
+    console.error("[ErrorBoundary] Uncaught render error:", error, errorInfo.componentStack);
+
     Sentry.withScope((scope) => {
       scope.setContext("component_stack", {
         componentStack: errorInfo.componentStack,
@@ -58,6 +60,15 @@ export class ErrorBoundary extends Component<Props, State> {
       );
     }
   }
+
+  handleRetry = () => {
+    this.setState({
+      hasError: false,
+      error: null,
+      errorInfo: null,
+      sentryEventId: null,
+    });
+  };
 
   handleReload = () => {
     window.location.reload();
@@ -103,8 +114,16 @@ export class ErrorBoundary extends Component<Props, State> {
 
             <div className="flex flex-col gap-2 sm:flex-row">
               <button
-                onClick={this.handleReload}
+                onClick={this.handleRetry}
                 className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-accent-primary px-4 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Try Again
+              </button>
+
+              <button
+                onClick={this.handleReload}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-foreground transition-colors hover:bg-surface-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <RefreshCw className="h-4 w-4" />
                 Reload Page
