@@ -1,12 +1,23 @@
 "use client";
 
 import { useMemo, useState, type KeyboardEvent } from "react";
+import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  Activity,
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Info,
+  type LucideIcon,
+} from "lucide-react";
 import {
   useNotificationStore,
   type Notification,
+  type NotificationType,
 } from "@/store/useNotificationStore";
+import { Timestamp } from "@/components/Timestamp";
 import {
   groupNotifications,
   isCollapsibleGroup,
@@ -205,6 +216,12 @@ export function NotificationBell() {
   );
 }
 
+const NOTIFICATION_ICONS: Record<NotificationType, LucideIcon> = {
+  signal: Activity,
+  trade: ArrowLeftRight,
+  system: Info,
+};
+
 interface NotificationItemProps {
   notification: Notification;
   onMarkAsRead: (id: string) => void;
@@ -212,6 +229,8 @@ interface NotificationItemProps {
 }
 
 function NotificationItem({ notification: n, onMarkAsRead, nested }: NotificationItemProps) {
+  const TypeIcon = NOTIFICATION_ICONS[n.type ?? "system"];
+
   return (
     <li
       data-testid={`notification-${n.id}`}
@@ -231,10 +250,17 @@ function NotificationItem({ notification: n, onMarkAsRead, nested }: Notificatio
         aria-hidden="true"
       />
 
+      {/* Type icon */}
+      <TypeIcon
+        size={14}
+        className="mt-0.5 shrink-0 text-muted-foreground"
+        aria-hidden="true"
+      />
+
       {/* Content */}
       <div className="min-w-0 flex-1">
         {n.href ? (
-          <a
+          <Link
             href={n.href}
             onClick={() => {
               if (!n.read) onMarkAsRead(n.id);
@@ -242,11 +268,26 @@ function NotificationItem({ notification: n, onMarkAsRead, nested }: Notificatio
             className="text-sm font-medium leading-snug hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
           >
             {n.title}
-          </a>
+          </Link>
         ) : (
-          <p className="text-sm font-medium leading-snug">{n.title}</p>
+          <button
+            type="button"
+            onClick={() => {
+              if (!n.read) onMarkAsRead(n.id);
+            }}
+            className="block w-full text-left text-sm font-medium leading-snug hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+          >
+            {n.title}
+          </button>
         )}
         <p className="text-xs text-muted-foreground">{n.message}</p>
+        {n.createdAt && (
+          <Timestamp
+            value={n.createdAt}
+            mode="relative"
+            className="text-[11px] text-muted-foreground"
+          />
+        )}
         {/* Read-state label for screen readers */}
         {!n.read && <span className="sr-only">(unread)</span>}
       </div>
