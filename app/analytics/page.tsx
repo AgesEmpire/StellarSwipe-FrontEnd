@@ -18,13 +18,17 @@ import {
   type AnalyticsViewSnapshot,
 } from "@/store/useSavedAnalyticsViewStore";
 
+// Reserve fixed-height placeholders so lazy chart chunks never cause layout shift.
+const CHART_PLACEHOLDER_CLASS = "animate-pulse h-48 bg-white/10 rounded";
+const DASHBOARD_PLACEHOLDER_CLASS = "animate-pulse h-64 bg-white/10 rounded";
+
 const PortfolioAllocationChart = dynamic(
   () =>
     import("@/components/chart/PortfolioAllocationChart").then((mod) => ({
       default: mod.PortfolioAllocationChart,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <div className={CHART_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -35,7 +39,7 @@ const PnLWidget = dynamic(
       default: mod.PnLWidget,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <div className={CHART_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -46,7 +50,7 @@ const PerformanceDashboard = dynamic(
       (m) => m.PerformanceDashboard
     ),
   {
-    loading: () => <div className="animate-pulse h-64 bg-white/10 rounded" />,
+    loading: () => <div className={DASHBOARD_PLACEHOLDER_CLASS} />,
     ssr: false,
   }
 );
@@ -55,6 +59,122 @@ const PerformanceDashboard = dynamic(
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
 type RefreshStatus = "idle" | "pending" | "success" | "error";
+
+// ---------------------------------------------------------------------------
+// Historical balance snapshots (#1265)
+// ---------------------------------------------------------------------------
+
+/** A single point-in-time portfolio valuation used for historical inspection. */
+export interface HistoricalBalanceSnapshot {
+  /** ISO date (YYYY-MM-DD) the snapshot was recorded for. */
+  date: string;
+  /** Total portfolio value at that date, in `currency`. */
+  value: number;
+  /** ISO 4217 currency code the value is denominated in. */
+  currency: string;
+}
+
+/**
+ * Find the snapshot matching a selected date (YYYY-MM-DD).
+ * Returns `null` when no history exists for that date — callers must NOT
+ * substitute today's value in that case.
+ */
+export function findSnapshotForDate(
+  snapshots: HistoricalBalanceSnapshot[],
+  date: string
+): HistoricalBalanceSnapshot | null {
+  return snapshots.find((snapshot) => snapshot.date === date) ?? null;
+}
+
+function formatSnapshotDate(date: string): string {
+  const parsed = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  return parsed.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function formatSnapshotValue(value: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `${value.toLocaleString()} ${currency}`;
+  }
+}
+
+/**
+ * Historical balance snapshot panel (#1265).
+ *
+ * Lets users pick a prior date and inspect the portfolio value recorded for
+ * that date. When no history exists for the selected date, it explains the
+ * gap explicitly and never falls back to today's value.
+ */
+function HistoricalBalanceSnapshotPanel({
+  snapshots,
+}: {
+  snapshots: HistoricalBalanceSnapshot[];
+}) {
+  const [selectedDate, setSelectedDate] = useState<string>(() => {
+    const today = new Date();
+    return today.toISOString().slice(0, 10);
+  });
+
+  const snapshot = useMemo(
+    () => findSnapshotForDate(snapshots, selectedDate),
+    [snapshots, selectedDate]
+  );
+
+  return (
+    <section
+      className="rounded-xl border border-white/10 bg-white/5 p-4"
+      aria-labelledby="historical-balance-heading"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2
+          id="historical-balance-heading"
+          className="text-sm font-semibold text-foreground"
+        >
+          Historical balance
+        </h2>
+        <label className="flex items-center gap-2 text-xs text-foreground-muted">
+          <span>Date</span>
+          <input
+            type="date"
+            value={selectedDate}
+            max={new Date().toISOString().slice(0, 10)}
+            onChange={(event) => setSelectedDate(event.target.value)}
+            className="rounded-md border border-white/10 bg-transparent px-2 py-1 text-xs text-foreground"
+            aria-label="Select a date to inspect historical portfolio balance"
+          />
+        </label>
+      </div>
+
+      <div className="mt-3" role="status" aria-live="polite">
+        {snapshot ? (
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-2xl font-semibold text-foreground">
+              {formatSnapshotValue(snapshot.value, snapshot.currency)}
+            </span>
+            <span className="text-xs text-foreground-muted">
+              {formatSnapshotDate(snapshot.date)} · {snapshot.currency}
+            </span>
+          </div>
+        ) : (
+          <p className="text-xs text-foreground-muted">
+            No historical balance is available for {formatSnapshotDate(selectedDate)}.
+            Today&apos;s value is not shown in its place.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Per-wallet allocation breakdown (#866)
@@ -227,7 +347,6 @@ function AnalyticsPageInner() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   // Period-over-period comparison state (#405)
-  const [showPeriodComparison, setShowPeriodComparison] = useState(false);
   const [granularity, setGranularity] = useState<ComparisonGranularity>("month");
   const [customRange, setCustomRange] = useState<DateRange>(() => {
     const end = new Date();
@@ -236,171 +355,35 @@ function AnalyticsPageInner() {
     return { start, end };
   });
 
-  // Per-wallet allocation breakdown state (#866)
-  const [allocationView, setAllocationView] = useState<AllocationViewMode>("aggregate");
-  const [connectedWallets, setConnectedWallets] = useState<ConnectedWalletAllocation[]>([]);
-
-  // Stale-data tracking + refresh state (#773)
-  const [lastUpdated, setLastUpdated] = useState<number>(() => Date.now());
-  const [isStale, setIsStale] = useState(false);
-  const [refreshStatus, setRefreshStatus] = useState<RefreshStatus>("idle");
-  const statusResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   useEffect(() => {
     const range = parseAnalyticsRange(searchParams.toString());
     if (range) setCustomRange(range);
   }, [searchParams]);
 
-  // Mark data stale once it ages past the freshness threshold.
-  useEffect(() => {
-    const check = () => setIsStale(Date.now() - lastUpdated > STALE_THRESHOLD_MS);
-    check();
-    const interval = setInterval(check, 30 * 1000);
-    return () => clearInterval(interval);
-  }, [lastUpdated]);
-
-  useEffect(() => {
-    return () => {
-      if (statusResetRef.current) clearTimeout(statusResetRef.current);
-    };
-  }, []);
-
   const updateCustomRange = (range: DateRange) => {
     setCustomRange(range);
-    router.replace(`${pathname}${serializeAnalyticsRange(range)}`, { scroll: false });
+    router.replace(`${pathname}${serializeAnalyticsRange(range)}`);
   };
 
-  // ── Saved view tabs (#791) ──────────────────────────────────────────────
-  const { activeViewId } = useSavedAnalyticsViewStore();
-
-  /** Build the snapshot of the current live view state for saving. */
-  const currentSnapshot = useMemo<AnalyticsViewSnapshot>(() => ({
-    rangeStart: customRange.start.toISOString(),
-    rangeEnd: customRange.end.toISOString(),
-    showPeriodComparison,
-    granularity,
-  }), [customRange, showPeriodComparison, granularity]);
-
-  /** Apply a saved view: hydrate local state from the snapshot. */
-  const handleApplyView = useCallback((snapshot: AnalyticsViewSnapshot) => {
-    const range = snapshotToDateRange(snapshot);
-    setCustomRange(range);
-    setShowPeriodComparison(snapshot.showPeriodComparison);
-    setGranularity(snapshot.granularity);
-    router.replace(`${pathname}${serializeAnalyticsRange(range)}`, { scroll: false });
-  }, [pathname, router]);
-
-  // Available wallets only — unavailable wallets must not corrupt totals (#866)
-  const availableWallets = useMemo(
-    () => getAvailableWallets(connectedWallets),
-    [connectedWallets]
-  );
-
-  const aggregateTotal = useMemo(
-    () => sumAvailableAllocation(connectedWallets),
-    [connectedWallets]
-  );
-
+        <HistoricalBalanceSnapshotPanel snapshots={historicalSnapshots} />
   return (
-    <div className="space-y-6">
-      <RouteBreadcrumb />
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">Analytics</h1>
+    <RouteErrorBoundary>
+      <div className="space-y-6">
+        <RouteBreadcrumb />
+  // Historical balance snapshots (#1265) — populated from available history.
+  const [historicalSnapshots] = useState<HistoricalBalanceSnapshot[]>([]);
         <DateRangePicker value={customRange} onChange={updateCustomRange} />
+        <SavedViewTabs />
+        <PeriodComparisonWidget granularity={granularity} onGranularityChange={setGranularity} />
+        <PortfolioAllocationChart />
+        <PnLWidget />
+        <PerformanceDashboard />
+        <PnLShareCardGenerator />
       </div>
-
-      <SavedViewTabs
-        currentSnapshot={currentSnapshot}
-        onApplyView={handleApplyView}
-        activeViewId={activeViewId}
-      />
-
-      {/* Portfolio allocation — aggregate vs per-wallet breakdown (#866) */}
-      <section aria-labelledby="portfolio-allocation-heading" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="portfolio-allocation-heading" className="text-lg font-medium">
-            Portfolio allocation
-          </h2>
-          <div
-            role="group"
-            aria-label="Portfolio allocation view"
-            className="inline-flex rounded-md border border-white/10 p-0.5 text-sm"
-          >
-            <button
-              type="button"
-              aria-pressed={allocationView === "aggregate"}
-              onClick={() => setAllocationView("aggregate")}
-              className={`rounded px-3 py-1 transition-colors ${
-                allocationView === "aggregate"
-                  ? "bg-white/15 text-foreground"
-                  : "text-foreground-muted hover:text-foreground"
-              }`}
-            >
-              Aggregate
-            </button>
-            <button
-              type="button"
-              aria-pressed={allocationView === "per-wallet"}
-              onClick={() => setAllocationView("per-wallet")}
-              className={`rounded px-3 py-1 transition-colors ${
-                allocationView === "per-wallet"
-                  ? "bg-white/15 text-foreground"
-                  : "text-foreground-muted hover:text-foreground"
-              }`}
-            >
-              Per wallet
-            </button>
-          </div>
-        </div>
-
-        {allocationView === "aggregate" ? (
-          <PortfolioAllocationChart />
-        ) : availableWallets.length === 0 ? (
-          <p className="text-sm text-foreground-muted">
-            No connected wallets available to break down.
-          </p>
-        ) : (
-          <ul className="space-y-2" aria-label="Allocation by connected wallet">
-            {availableWallets.map((wallet) => {
-              const share =
-                aggregateTotal > 0 ? (wallet.value / aggregateTotal) * 100 : 0;
-              return (
-                <li
-                  key={wallet.address}
-                  className="flex items-center justify-between gap-3 rounded-md border border-white/10 px-3 py-2 text-sm"
-                >
-                  <span className="font-mono truncate" title={wallet.address}>
-                    {formatWalletIdentity(wallet)}
-                  </span>
-                  <span className="flex items-center gap-3 tabular-nums">
-                    <span className="text-foreground-muted">
-                      {wallet.value.toLocaleString()}
-                    </span>
-                    <span className="w-14 text-right">{share.toFixed(1)}%</span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      <PnLWidget />
-
-      <PerformanceDashboard />
-
-      {showPeriodComparison && (
-        <PeriodComparisonWidget granularity={granularity} />
-      )}
-    </div>
+    </RouteErrorBoundary>
   );
 }
 
 export default function AnalyticsPage() {
-  return (
-    <RouteErrorBoundary>
-      <AnalyticsPageInner />
-    </RouteErrorBoundary>
-  );
+  return <AnalyticsPageInner />;
 }

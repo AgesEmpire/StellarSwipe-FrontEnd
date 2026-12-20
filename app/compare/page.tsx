@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Plus, Trash2, Printer, GitCompare, Link as LinkIcon, Check, ChevronLeft, ChevronRight, Image as ImageIcon, Download, AlertCircle, X as XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -82,6 +82,24 @@ function computeBestValues(
   return best;
 }
 
+/**
+ * Normalize a raw price/performance value into a consistent unit so assets
+ * quoted in different currencies or scales can be compared side by side.
+ * Returns null when the value is missing so callers can explain the gap.
+ */
+function normalizeMetric(
+  value: number | undefined | null,
+  unit: "percent" | "currency" | "ratio"
+): string {
+  if (value == null || Number.isNaN(value)) return "—";
+  if (unit === "percent") return `${value.toFixed(2)}%`;
+  if (unit === "ratio") return value.toFixed(2);
+  return value.toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 function ComparePageContent() {
   const { t } = useI18n();
   const {
@@ -95,6 +113,7 @@ function ComparePageContent() {
     limitReached,
     dismissLimitMessage,
   } = useComparisonStore();
+  const prefersReduced = useReducedMotion();
   const [addPanelOpen, setAddPanelOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [exportingImage, setExportingImage] = useState(false);
@@ -171,6 +190,14 @@ function ComparePageContent() {
 
   const tickerSummary = signals.map((s) => s.ticker).join(", ");
 
+  // Assets with no performance history are surfaced explicitly so the
+  // comparison never silently drops them from the side-by-side view.
+  const assetsMissingHistory = signals.filter(
+    (s) =>
+      (s as { performanceHistory?: unknown[] }).performanceHistory == null ||
+      ((s as { performanceHistory?: unknown[] }).performanceHistory?.length ?? 0) === 0
+  );
+
   const exportPreviewConfig: Record<
     "csv" | "image" | "pdf",
     {
@@ -243,413 +270,278 @@ function ComparePageContent() {
 
     if (pendingExport === "pdf") {
       window.print();
+      return;
     }
   };
 
   return (
     <PageTransition>
-      <main className="min-h-screen bg-gray-950 text-white">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8">
-          {/* Page header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-            <div className="flex items-center gap-3">
-              <GitCompare
-                className="h-6 w-6 text-blue-400"
+      <ComparisonErrorBoundary>
+        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
+          <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h1 className="flex items-center gap-2 text-2xl font-semibold">
+                <GitCompare className="h-6 w-6" aria-hidden="true" />
+                {t("compare.title", { defaultValue: "Compare assets" })}
+              </h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {t("compare.subtitle", {
+                  defaultValue:
+                    "Compare selected holdings side by side using consistent units.",
+                })}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleCopyShareLink}
+                aria-label="Copy share link"
+              >
+                {copied ? (
+                  <Check className="mr-1 h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <LinkIcon className="mr-1 h-4 w-4" aria-hidden="true" />
+                )}
+                {copied ? "Copied" : "Share"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => window.print()}
+                aria-label="Print comparison"
+              >
+                <Printer className="mr-1 h-4 w-4" aria-hidden="true" />
+                Print
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExport}
+                disabled={exportingImage || signals.length === 0}
+                aria-label="Export comparison"
+              >
+                <Download className="mr-1 h-4 w-4" aria-hidden="true" />
+                Export
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => setAddPanelOpen(true)}
+                disabled={!canAdd}
+                aria-label="Add asset to comparison"
+              >
+                <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
+                Add asset
+              </Button>
+            </div>
+          </header>
+
+          {limitReached && (
+            <div
+              role="alert"
+              className="mb-4 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
+            >
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-amber-500"
                 aria-hidden="true"
               />
-              <div>
-                <h1 className="text-2xl font-bold">Signal Comparison</h1>
-                <p className="text-sm text-gray-400">Compare up to 3 signals side-by-side</p>
-                {signals.length > 0 && (
-                  <div className="mt-1">
-                    <SnapshotNameField />
-                  </div>
-                )}
-                <p className="text-sm text-gray-400">
-                  Compare up to 3 signals side-by-side
-                </p>
+              <div className="flex-1">
+                You can compare up to 3 assets at a time. Remove one to add
+                another.
               </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 print:hidden">
-              {signals.length > 0 && (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleCopyShareLink}
-                    className="gap-2"
-                  >
-                    {copied ? (
-                      <Check className="h-4 w-4 text-green-400" />
-                    ) : (
-                      <LinkIcon className="h-4 w-4" />
-                    )}
-                    {copied ? "Copied!" : "Share Link"}
-                  </Button>
-                  <label htmlFor="export-format" className="sr-only">
-                    Export format
-                  </label>
-                  <select
-                    id="export-format"
-                    value={exportFormat}
-                    onChange={(e) =>
-                      setExportFormat(
-                        e.target.value as "csv" | "image" | "pdf"
-                      )
-                    }
-                    disabled={exportingImage}
-                    className="h-9 rounded-md border border-white/10 bg-white/5 px-2 text-sm text-white disabled:opacity-50"
-                  >
-                    <option value="csv">CSV (.csv)</option>
-                    <option value="image">Image (.png)</option>
-                    <option value="pdf">PDF (print)</option>
-                  </select>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleExport}
-                    disabled={exportingImage}
-                    className="gap-2"
-                  >
-                    {exportFormat === "pdf" ? (
-                      <Printer className="h-4 w-4" />
-                    ) : exportFormat === "image" ? (
-                      <ImageIcon className="h-4 w-4" />
-                    ) : (
-                      <Download className="h-4 w-4" />
-                    )}
-                    {exportingImage ? "Capturing…" : "Export"}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={clearSignals}
-                    className="gap-2 text-red-400 hover:text-red-300"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    Clear All
-                  </Button>
-                </>
-              )}
-              {canAdd() && (
-                <Button
-                  size="sm"
-                  onClick={() => setAddPanelOpen((v) => !v)}
-                  className="gap-2"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add Signal
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {/* Add signal panel — inline on tablet/desktop */}
-          <AnimatePresence>
-            {addPanelOpen && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                className="hidden overflow-hidden mb-6 sm:block"
+              <button
+                type="button"
+                onClick={dismissLimitMessage}
+                aria-label="Dismiss limit message"
+                className="rounded p-0.5 hover:bg-white/10"
               >
-                <div className="rounded-xl border border-white/10 bg-gray-900 p-4">
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-sm font-semibold text-gray-300">
-                      Select signals to compare
-                    </h2>
-                    <span className="text-xs text-gray-500">
-                      {signals.length}/3 selected
-                    </span>
-                  </div>
-                  <AddSignalPanel />
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Add signal panel — bottom sheet on mobile */}
-          <BottomSheet
-            open={addPanelOpen}
-            onClose={() => setAddPanelOpen(false)}
-            ariaLabel="Select signals to compare"
-            className="sm:hidden"
-            title="Select signals to compare"
-            headerExtra={
-              <span className="text-xs text-gray-500">
-                {signals.length}/3 selected
-              </span>
-            }
-          >
-            <div className="px-4 pb-6">
-              <AddSignalPanel />
+                <XIcon className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
-          </BottomSheet>
-
-          {/* Limit-reached banner */}
-          <AnimatePresence>
-            {limitReached && (
-              <motion.div
-                key="limit-banner"
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                role="alert"
-                aria-live="polite"
-                className="flex items-center justify-between gap-3 mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300 print:hidden"
-              >
-                <div className="flex items-center gap-2">
-                  <AlertCircle
-                    className="h-4 w-4 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    You can compare up to {3} signals at once. Remove one to add
-                    another.
-                  </span>
-                </div>
-                <button
-                  onClick={dismissLimitMessage}
-                  aria-label="Dismiss"
-                  className="shrink-0 rounded p-0.5 hover:bg-amber-500/20 transition-colors"
-                >
-                  <XIcon className="h-4 w-4" />
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          )}
 
           {signals.length === 0 ? (
             <EmptyState
-              className="py-24"
-              icon={<GitCompare className="h-8 w-8 text-sky-400/80" />}
-              title="No signals selected"
-              description="Add up to 3 signals to compare their metrics, entry/exit points, and performance side-by-side."
+              icon={<GitCompare className="h-8 w-8" aria-hidden="true" />}
+              title={t("compare.empty_title", {
+                defaultValue: "No assets selected",
+              })}
+              description={t("compare.empty_description", {
+                defaultValue:
+                  "Add holdings to compare their performance side by side.",
+              })}
               action={
-                <Button onClick={() => setAddPanelOpen(true)} className="gap-2">
-                  <Plus className="h-4 w-4" />
-                  Add Your First Signal
+                <Button onClick={() => setAddPanelOpen(true)}>
+                  <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
+                  Add asset
                 </Button>
               }
             />
           ) : (
-            <ComparisonErrorBoundary>
-              {/* Metric toggles */}
-              <div className="mb-6 print:hidden">
-                <p className="text-xs text-gray-400 mb-2 font-medium uppercase tracking-wider">
-                  Toggle Columns
-                </p>
-                <MetricToggleBar
-                  hiddenMetrics={hiddenMetrics}
-                  onToggle={toggleMetric}
-                />
+            <>
+              <MetricToggleBar
+                hiddenMetrics={hiddenMetrics}
+                onToggle={toggleMetric}
+              />
+
+              {assetsMissingHistory.length > 0 && (
+                <div
+                  role="status"
+                  className="mb-4 flex items-start gap-2 rounded-lg border border-sky-500/40 bg-sky-500/10 p-3 text-sm"
+                >
+                  <AlertCircle
+                    className="mt-0.5 h-4 w-4 shrink-0 text-sky-400"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <p className="font-medium">
+                      Some assets have no performance history yet
+                    </p>
+                    <p className="text-muted-foreground">
+                      {assetsMissingHistory
+                        .map((s) => s.ticker)
+                        .join(", ")}{" "}
+                      {assetsMissingHistory.length === 1 ? "is" : "are"}{" "}
+                      shown with current values only. Historical performance
+                      will appear once data is available.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div
+                ref={tableRef}
+                className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+              >
+                {signals.map((signal) => (
+                  <ComparisonCard
+                    key={signal.id}
+                    signal={signal}
+                    bestValues={bestValues}
+                    onRemove={() => removeSignal(signal.id)}
+                  />
+                ))}
               </div>
 
-              {/* ── Desktop: side-by-side split view ── */}
-              {!isMobile && (
-                <div className="overflow-x-auto pb-4">
-                  <div className="flex gap-4" style={{ minWidth: `${signals.length * 220}px` }}>
-                    {signals.map((signal) => (
-                      <motion.div
-                        key={signal.id}
-                        initial={{ opacity: 0, scale: 0.95 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.95 }}
-                        className="flex-1"
-                        style={{ minWidth: 200 }}
-                      >
-                        <ComparisonCard
-                          signal={signal}
-                          onRemove={() => removeSignal(signal.id)}
-                          hiddenMetrics={hiddenMetrics}
-                          bestValues={bestValues}
-                        />
-                      </motion.div>
-                    ))}
+              <section
+                aria-label="Performance comparison"
+                className="mt-6 rounded-xl border border-white/10 bg-white/5 p-4"
+              >
+                <h2 className="mb-3 text-lg font-medium">
+                  Performance side by side
+                </h2>
+                <ComparisonChart signals={signals} />
 
-                    {/* Placeholder slot when fewer than 3 */}
-                    {canAdd() && (
-                      <div
-                        className="flex-1 flex items-center justify-center rounded-xl border-2 border-dashed border-white/10 min-h-[200px] cursor-pointer hover:border-white/20 transition-colors print:hidden"
-                        style={{ minWidth: 200 }}
-                        onClick={() => setAddPanelOpen(true)}
-                        role="button"
-                        aria-label="Add another signal"
-                      >
-                        <div className="text-center text-gray-600">
-                          <Plus className="h-8 w-8 mx-auto mb-2" />
-                          <p className="text-sm">Add signal</p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                {/* Accessible, non-chart alternative to the visual chart */}
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <caption className="sr-only">
+                      Performance comparison table for selected assets
+                    </caption>
+                    <thead>
+                      <tr className="border-b border-white/10">
+                        <th scope="col" className="py-2 pr-4 font-medium">
+                          Asset
+                        </th>
+                        <th scope="col" className="py-2 pr-4 font-medium">
+                          Confidence
+                        </th>
+                        <th scope="col" className="py-2 pr-4 font-medium">
+                          Entry price
+                        </th>
+                        <th scope="col" className="py-2 pr-4 font-medium">
+                          Target price
+                        </th>
+                        <th scope="col" className="py-2 pr-4 font-medium">
+                          Stop loss
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {signals.map((signal) => {
+                        const s = signal as typeof signal & {
+                          entryPrice?: number;
+                          targetPrice?: number;
+                          stopLoss?: number;
+                        };
+                        return (
+                          <tr
+                            key={signal.id}
+                            className="border-b border-white/5 last:border-0"
+                          >
+                            <th scope="row" className="py-2 pr-4 font-medium">
+                              {signal.ticker}
+                            </th>
+                            <td className="py-2 pr-4">
+                              {normalizeMetric(signal.confidence, "percent")}
+                            </td>
+                            <td className="py-2 pr-4">
+                              {normalizeMetric(s.entryPrice, "currency")}
+                            </td>
+                            <td className="py-2 pr-4">
+                              {normalizeMetric(s.targetPrice, "currency")}
+                            </td>
+                            <td className="py-2 pr-4">
+                              {normalizeMetric(s.stopLoss, "currency")}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-              )}
-
-              {/* ── Mobile: tabbed single-card view ── */}
-              {isMobile && (
-                <div>
-                  {/* Tab bar */}
-                  <div
-                    role="tablist"
-                    aria-label="Compare signals"
-                    className="flex gap-2 mb-4 overflow-x-auto pb-1"
-                  >
-                    {signals.map((signal, index) => (
-                      <button
-                        key={signal.id}
-                        role="tab"
-                        aria-selected={index === activeMobileIndex}
-                        aria-controls={`comparison-panel-${signal.id}`}
-                        id={`comparison-tab-${signal.id}`}
-                        tabIndex={index === activeMobileIndex ? 0 : -1}
-                        onClick={() => setActiveMobileIndex(index)}
-                        className={cn(
-                          "flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors shrink-0",
-                          index === activeMobileIndex
-                            ? "bg-blue-600/20 text-blue-300 border border-blue-500/30"
-                            : "bg-gray-800 text-gray-400 border border-white/10 hover:border-white/20"
-                        )}
-                      >
-                        {signal.action === "BUY" ? (
-                          <span className="h-2 w-2 rounded-full bg-green-400 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <span className="h-2 w-2 rounded-full bg-red-400 shrink-0" aria-hidden="true" />
-                        )}
-                        {signal.ticker}
-                      </button>
-                    ))}
-                    {canAdd() && (
-                      <button
-                        onClick={() => setAddPanelOpen(true)}
-                        className="flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-medium text-gray-500 border border-dashed border-white/10 hover:border-white/20 transition-colors shrink-0"
-                        aria-label="Add signal to comparison"
-                      >
-                        <Plus className="h-3 w-3" aria-hidden="true" />
-                        Add
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Navigation arrows */}
-                  {signals.length > 1 && (
-                    <div className="flex items-center justify-between mb-3 print:hidden">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setActiveMobileIndex((i) => Math.max(0, i - 1))}
-                        disabled={activeMobileIndex === 0}
-                        className="gap-1 text-xs"
-                        aria-label="Previous signal"
-                      >
-                        <ChevronLeft className="h-4 w-4" />
-                        Prev
-                      </Button>
-                      <span className="text-xs text-gray-500" aria-live="polite">
-                        {activeMobileIndex + 1} / {signals.length}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setActiveMobileIndex((i) => Math.min(signals.length - 1, i + 1))}
-                        disabled={activeMobileIndex === signals.length - 1}
-                        className="gap-1 text-xs"
-                        aria-label="Next signal"
-                      >
-                        Next
-                        <ChevronRight className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  )}
-
-                  {/* Active card panel — preserves scroll context per card */}
-                  <AnimatePresence mode="wait">
-                    {signals[activeMobileIndex] && (
-                      <motion.div
-                        key={signals[activeMobileIndex].id}
-                        role="tabpanel"
-                        id={`comparison-panel-${signals[activeMobileIndex].id}`}
-                        aria-labelledby={`comparison-tab-${signals[activeMobileIndex].id}`}
-                        tabIndex={0}
-                        initial={{ opacity: 0, x: 20 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -20 }}
-                        transition={{ duration: 0.2 }}
-                      >
-                        <ComparisonCard
-                          signal={signals[activeMobileIndex]}
-                          onRemove={() => {
-                            removeSignal(signals[activeMobileIndex].id);
-                            // Clamp index after removal
-                            setActiveMobileIndex((i) => Math.min(i, Math.max(0, signals.length - 2)));
-                          }}
-                          hiddenMetrics={hiddenMetrics}
-                          bestValues={bestValues}
-                        />
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              )}
-
-              {/* Performance chart */}
-              {signals.length >= 2 && (
-                <div className="mt-8 rounded-xl border border-white/10 bg-gray-900 p-6">
-                  <h2 className="text-sm font-semibold text-gray-300 mb-5">
-                    Performance Comparison
-                  </h2>
-                  <ComparisonChart signals={signals} />
-                </div>
-              )}
-            </ComparisonErrorBoundary>
+              </section>
+            </>
           )}
+
+          <AnimatePresence>
+            {addPanelOpen && (
+              <BottomSheet
+                open={addPanelOpen}
+                onClose={() => setAddPanelOpen(false)}
+                title="Add asset"
+              >
+                <AddSignalPanel
+                  onSelect={(signal) => {
+                    addSignal(signal);
+                    setAddPanelOpen(false);
+                  }}
+                />
+              </BottomSheet>
+            )}
+          </AnimatePresence>
+
+          <ExportPreviewDialog
+            open={pendingExport !== null}
+            config={pendingExport ? exportPreviewConfig[pendingExport] : null}
+            onCancel={() => setPendingExport(null)}
+            onConfirm={async () => {
+              try {
+                await runPendingExport();
+                setPendingExport(null);
+              } catch (err) {
+                toast.error("Export failed", {
+                  description:
+                    err instanceof Error ? err.message : "Please try again.",
+                });
+              }
+            }}
+          />
         </div>
-      </main>
-
-      {/* Export preview & confirmation dialog */}
-      {pendingExport && (
-        <ExportPreviewDialog
-          open={pendingExport !== null}
-          onOpenChange={(open) => {
-            if (!open) setPendingExport(null);
-          }}
-          title={exportPreviewConfig[pendingExport].title}
-          description={exportPreviewConfig[pendingExport].description}
-          items={exportPreviewConfig[pendingExport].items}
-          confirmLabel={exportPreviewConfig[pendingExport].confirmLabel}
-          onConfirm={runPendingExport}
-        />
-      )}
-
-      {/* Print styles */}
-      <style jsx global>{`
-        @media print {
-          .print\\:hidden {
-            display: none !important;
-          }
-          body {
-            background: white;
-            color: black;
-          }
-          .bg-gray-950,
-          .bg-gray-900 {
-            background: #f9fafb !important;
-          }
-          .text-white {
-            color: #111 !important;
-          }
-          .border-white\\/10 {
-            border-color: #e5e7eb !important;
-          }
-        }
-      `}</style>
+      </ComparisonErrorBoundary>
     </PageTransition>
   );
 }
 
 export default function ComparePage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-6xl px-4 py-6">
+          <div className="animate-pulse h-8 w-48 bg-white/5 rounded" />
+        </div>
+      }
+    >
       <ComparePageContent />
     </Suspense>
   );

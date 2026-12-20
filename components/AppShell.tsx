@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { motion, useReducedMotion } from "framer-motion";
 import { useWallet } from "@/hooks/useWallet";
 import { useTransactionStore } from "@/store/useTransactionStore";
 import { Button } from "@/components/ui/button";
 import { WalletDropdown } from "@/components/WalletDropdown";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { PageTransition } from "@/components/PageTransition";
 import { PortfolioSummaryCards } from "@/components/PortfolioSummaryCards";
 import { OnChainConfirmationStatus } from "@/components/OnChainConfirmationStatus";
@@ -17,9 +18,17 @@ import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { SignalCard } from "@/components/SignalCard";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { PortfolioErrorBoundary } from "@/components/PortfolioErrorBoundary";
+import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 import { SignalFeedErrorBoundary } from "@/components/signal/SignalFeedErrorBoundary";
 import { useFocusReturn } from "@/hooks/useFocusReturn";
 import { PrivacyToggle } from "@/components/PrivacyToggle";
+import { RestartWalkthroughButton } from "@/components/RestartWalkthroughButton";
+import { TradeDraftRecoveryPrompt } from "@/components/TradeDraftRecoveryPrompt";
+import {
+  clearTradeDraft,
+  loadTradeDraft,
+  type TradeDraft,
+} from "@/lib/tradeDraft";
 
 // Heavy/optional panels deferred out of the initial /app bundle — they're
 // not needed for first paint (modals only open on interaction, charts and
@@ -48,6 +57,10 @@ const OnboardingFlow = dynamic(
   () => import("@/components/OnboardingFlow").then((m) => m.OnboardingFlow),
   { ssr: false }
 );
+const OnboardingTour = dynamic(
+  () => import("@/components/OnboardingTour").then((m) => m.OnboardingTour),
+  { ssr: false }
+);
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -64,6 +77,30 @@ export function AppShell({ children }: AppShellProps) {
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [marketPrice, setMarketPrice] = useState(0.4821);
   const [loading, setLoading] = useState(false);
+  const [draftPrompt, setDraftPrompt] = useState<TradeDraft | null>(null);
+  const [recoveredDraft, setRecoveredDraft] = useState<TradeDraft | null>(null);
+
+  // Offer to recover an unfinished trade draft when returning to the app
+  useEffect(() => {
+    setDraftPrompt(loadTradeDraft());
+  }, []);
+
+  const handleRestoreDraft = () => {
+    if (!draftPrompt) return;
+    setRecoveredDraft(draftPrompt);
+    setDraftPrompt(null);
+    setModalOpen(true);
+  };
+
+  const handleDiscardDraft = () => {
+    clearTradeDraft();
+    setDraftPrompt(null);
+  };
+
+  const handleCloseTradeModal = () => {
+    setModalOpen(false);
+    setRecoveredDraft(null);
+  };
 
   const handleTrade = (pair: string, price: number) => {
     setMarketPrice(price);
@@ -154,6 +191,14 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <PageTransition>
+      {draftPrompt && (
+        <TradeDraftRecoveryPrompt
+          draft={draftPrompt}
+          onRestore={handleRestoreDraft}
+          onDiscard={handleDiscardDraft}
+        />
+      )}
+      <OnboardingTour />
       <main
         id="main-content"
         tabIndex={-1}
@@ -167,7 +212,9 @@ export function AppShell({ children }: AppShellProps) {
             <p className="hidden text-sm font-mono text-foreground-muted sm:block">
               {publicKey?.slice(0, 8)}...{publicKey?.slice(-8)}
             </p>
+            <LanguageSwitcher />
             <PrivacyToggle size="sm" />
+            <RestartWalkthroughButton />
             <WalletDropdown />
           </div>
         </header>
@@ -194,7 +241,7 @@ export function AppShell({ children }: AppShellProps) {
             <div className="flex min-w-0 flex-col gap-4">
               {/* Signal feed streamed in via Suspense */}
               <SignalFeedErrorBoundary>
-                <div className="min-w-0">{children}</div>
+                <div className="min-w-0" data-tour="swipe-feed">{children}</div>
               </SignalFeedErrorBoundary>
 
               <PortfolioErrorBoundary>
@@ -204,6 +251,7 @@ export function AppShell({ children }: AppShellProps) {
                     onTrade={handleTrade}
                     providerStake={50000}
                     providerReputation={85}
+                    walletMissing={!connected}
                     portfolioBalance={portfolioBalance}
                   />
                   <div className="flex gap-3">
@@ -214,7 +262,11 @@ export function AppShell({ children }: AppShellProps) {
                       Preview skeleton
                     </button>
                     <button
-                      onClick={() => setModalOpen(true)}
+                      data-tour="swap-button"
+                      onClick={() => {
+                        setRecoveredDraft(null);
+                        setModalOpen(true);
+                      }}
                       className="text-xs text-foreground-subtle hover:text-foreground-muted underline transition-colors"
                     >
                       Open trade modal
@@ -227,8 +279,10 @@ export function AppShell({ children }: AppShellProps) {
                 <PositionStopLossControl />
               </div>
 
-              <div className="w-full">
-                <TransactionActivityFeed />
+              <div className="w-full" data-tour="activity-feed">
+                <RouteErrorBoundary featureName="Transaction history">
+                  <TransactionActivityFeed />
+                </RouteErrorBoundary>
               </div>
             </div>
             {/* Right Column: Dashboard widgets */}
@@ -238,13 +292,17 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         </div>
 
-        <TradeModal
-          open={modalOpen}
-          onClose={() => setModalOpen(false)}
-          marketPrice={marketPrice}
-          walletBalance={250}
-          portfolioBalance={portfolioBalance}
-        />
+        <RouteErrorBoundary featureName="Swap">
+          <TradeModal
+            open={modalOpen}
+            onClose={handleCloseTradeModal}
+            initialDraft={recoveredDraft}
+            onQuoteRefresh={async () => marketPrice}
+            marketPrice={marketPrice}
+            walletBalance={250}
+            portfolioBalance={portfolioBalance}
+          />
+        </RouteErrorBoundary>
       </main>
     </PageTransition>
   );

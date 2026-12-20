@@ -12,6 +12,7 @@ import {
   Copy,
   Loader2,
   LogOut,
+  Pencil,
   PlusCircle,
   RefreshCw,
   UserCircle2,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useClipboard } from "@/hooks/useClipboard";
+import { NICKNAME_MAX_LENGTH, normalizeNickname } from "@/store/useWalletStore";
 
 function truncate(key: string) {
   return `${key.slice(0, 6)}...${key.slice(-4)}`;
@@ -29,7 +31,10 @@ export function WalletDropdown() {
     publicKey,
     wallets,
     activePublicKey,
+    defaultTradeWalletPublicKey,
     switchWallet,
+    setDefaultTradeWallet,
+    setWalletNickname,
     connectAnother,
     disconnect,
     disconnectAll,
@@ -45,11 +50,47 @@ export function WalletDropdown() {
   // Account switcher state
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
+  // Nickname editor state — one wallet at a time.
+  const [editingNicknameFor, setEditingNicknameFor] = useState<string | null>(null);
+  const [nicknameDraft, setNicknameDraft] = useState("");
+  const [nicknameError, setNicknameError] = useState<string | null>(null);
+  // Disconnect confirmation state: null = no pending confirmation.
+  const [pendingDisconnect, setPendingDisconnect] = useState<"active" | "all" | null>(null);
+  const nicknameInputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   const truncated = publicKey ? truncate(publicKey) : "";
+  const activeNickname =
+    wallets.find((w) => w.publicKey === activePublicKey)?.nickname ?? null;
+
+  function startEditingNickname(key: string, current?: string) {
+    setEditingNicknameFor(key);
+    setNicknameDraft(current ?? "");
+    setNicknameError(null);
+    requestAnimationFrame(() => nicknameInputRef.current?.focus());
+  }
+
+  function cancelEditingNickname() {
+    setEditingNicknameFor(null);
+    setNicknameDraft("");
+    setNicknameError(null);
+  }
+
+  function saveNickname(key: string) {
+    const normalized = normalizeNickname(nicknameDraft);
+    if (nicknameDraft.trim().length > 0 && !normalized) {
+      setNicknameError("Enter a nickname or clear the field to remove it.");
+      return;
+    }
+    try {
+      setWalletNickname(key, nicknameDraft);
+      cancelEditingNickname();
+    } catch {
+      setNicknameError("Could not save nickname. Please try again.");
+    }
+  }
 
   const handleCopy = useCallback(async () => {
     if (!publicKey) return;
@@ -158,7 +199,7 @@ export function WalletDropdown() {
           switchingTo
             ? "Switching wallet account…"
             : publicKey
-            ? `Wallet menu for ${truncated}`
+            ? `Wallet menu for ${activeNickname ? `${activeNickname}, ` : ""}${truncated}`
             : "Wallet menu"
         }
         className="font-mono gap-2"
@@ -178,6 +219,11 @@ export function WalletDropdown() {
           />
         </span>
         <span className="max-w-[9rem] truncate sm:max-w-none">{truncated}</span>
+        {activeNickname && (
+          <span className="max-w-[7rem] truncate font-sans text-xs text-muted-foreground">
+            {activeNickname}
+          </span>
+        )}
         {switchingTo && (
           <span className="hidden text-[10px] font-sans text-yellow-600 dark:text-yellow-300 sm:inline">
             Switching…
@@ -199,7 +245,7 @@ export function WalletDropdown() {
           ref={menuRef}
           role="menu"
           aria-label="Wallet options"
-          className="absolute end-0 mt-2 w-80 rounded-xl border bg-popover shadow-lg p-2 flex flex-col gap-1 z-50"
+          className="absolute end-0 mt-2 max-h-[min(80vh,36rem)] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border bg-popover p-2 shadow-lg flex flex-col gap-1 z-50"
         >
           {/* Connected wallets list */}
           {wallets.length > 0 && (
@@ -280,6 +326,65 @@ export function WalletDropdown() {
                   );
                 })}
               </ul>
+
+              <div className="mt-3 border-t border-border pt-3">
+                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Preselect for new trades
+                </p>
+                <div role="group" aria-label="Default account for new trades">
+                  {wallets.map((wallet) => {
+                    const isDefault =
+                      defaultTradeWalletPublicKey === wallet.publicKey;
+                    return (
+                      <button
+                        key={`trade-default-${wallet.publicKey}`}
+                        type="button"
+                        role="menuitem"
+                        tabIndex={0}
+                        onClick={() =>
+                          setDefaultTradeWallet(wallet.publicKey)
+                        }
+                        aria-label={`Set ${wallet.nickname ?? truncate(wallet.publicKey)} as default for new trades`}
+                        aria-pressed={isDefault}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span className="min-w-0 truncate">
+                          {wallet.nickname
+                            ? `${wallet.nickname} · ${truncate(wallet.publicKey)}`
+                            : truncate(wallet.publicKey)}
+                        </span>
+                        {isDefault && (
+                          <Check
+                            className="h-3 w-3 shrink-0 text-blue-400"
+                            aria-label="Default for new trades"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={0}
+                    onClick={() => setDefaultTradeWallet(null)}
+                    aria-label="Ask me to choose an account for each trade"
+                    aria-pressed={defaultTradeWalletPublicKey === null}
+                    className="w-full rounded-lg px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    Ask me to choose each time
+                  </button>
+                </div>
+                {defaultTradeWalletPublicKey &&
+                  !wallets.some(
+                    (wallet) =>
+                      wallet.publicKey === defaultTradeWalletPublicKey,
+                  ) && (
+                    <p role="status" className="mt-1 px-3 text-[11px] text-amber-600 dark:text-amber-300">
+                      Saved default is not connected. New trades will ask you
+                      to choose an account.
+                    </p>
+                  )}
+              </div>
             </div>
           )}
 
@@ -367,57 +472,108 @@ export function WalletDropdown() {
             {copied ? "Copied!" : isCopyError ? "Retry" : "Copy address"}
           </button>
 
+          {/* Accessible status announcement for screen readers */}
+          <span role="status" aria-live="polite" className="sr-only">
+            {copied ? "Wallet address copied to clipboard" : ""}
+          </span>
+
           {/* Manual-copy fallback — only shown when clipboard API fails */}
           {isCopyError && copyError && (
             <div
               role="alert"
-              className="mx-2 flex items-start gap-2 rounded border border-yellow-500/20 bg-yellow-500/5 px-3 py-2 text-[11px] leading-snug text-yellow-700 dark:text-yellow-300"
+              className="mx-2 flex flex-col gap-1.5 rounded border border-yellow-500/20 bg-yellow-500/5 px-3 py-2 text-[11px] leading-snug text-yellow-700 dark:text-yellow-300"
             >
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="flex-1">{copyError}</span>
-              <button
-                type="button"
-                aria-label="Dismiss copy error"
-                onClick={resetCopy}
-                className="shrink-0 rounded p-0.5 hover:bg-yellow-500/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-yellow-500"
-              >
-                <X className="h-3 w-3" />
-              </button>
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="flex-1">{copyError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss copy error"
+                  onClick={resetCopy}
+                  className="shrink-0 rounded p-0.5 hover:bg-yellow-500/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-yellow-500"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+              {publicKey && (
+                <input
+                  type="text"
+                  readOnly
+                  value={publicKey}
+                  aria-label="Wallet address to copy manually"
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full select-all rounded border border-yellow-500/30 bg-background px-1.5 py-1 font-mono text-[11px] text-foreground"
+                />
+              )}
             </div>
           )}
 
           <hr className="border-border" />
 
-          {/* Disconnect active */}
-          <button
-            role="menuitem"
-            tabIndex={0}
-            onClick={() => {
-              disconnect();
-              setOpen(false);
-            }}
-            aria-label="Disconnect active wallet"
-            className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
-          >
-            <LogOut aria-hidden="true" className="h-4 w-4" />
-            Disconnect
-          </button>
-
-          {/* Disconnect all */}
-          {wallets.length > 1 && (
-            <button
-              role="menuitem"
-              tabIndex={0}
-              onClick={() => {
-                disconnectAll();
-                setOpen(false);
-              }}
-              aria-label="Disconnect all wallets"
-              className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive/80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+          {pendingDisconnect ? (
+            <div
+              role="alertdialog"
+              aria-label={pendingDisconnect === "all" ? "Confirm disconnect all wallets" : "Confirm disconnect wallet"}
+              className="mx-2 flex flex-col gap-2 rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-[11px] text-destructive"
             >
-              <LogOut aria-hidden="true" className="h-4 w-4" />
-              Disconnect all
-            </button>
+              <span>
+                {pendingDisconnect === "all"
+                  ? "Disconnect all wallets? You'll need to reconnect to continue trading."
+                  : "Disconnect this wallet?"}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pendingDisconnect === "all") {
+                      disconnectAll();
+                    } else {
+                      disconnect();
+                    }
+                    setPendingDisconnect(null);
+                    setOpen(false);
+                  }}
+                  className="flex-1 rounded bg-destructive px-2 py-1 font-medium text-destructive-foreground hover:bg-destructive/90"
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingDisconnect(null)}
+                  className="flex-1 rounded border border-border px-2 py-1 hover:bg-muted"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Disconnect active */}
+              <button
+                role="menuitem"
+                tabIndex={0}
+                onClick={() => setPendingDisconnect("active")}
+                aria-label="Disconnect active wallet"
+                className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+              >
+                <LogOut aria-hidden="true" className="h-4 w-4" />
+                Disconnect
+              </button>
+
+              {/* Disconnect all */}
+              {wallets.length > 1 && (
+                <button
+                  role="menuitem"
+                  tabIndex={0}
+                  onClick={() => setPendingDisconnect("all")}
+                  aria-label="Disconnect all wallets"
+                  className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive/80 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+                >
+                  <LogOut aria-hidden="true" className="h-4 w-4" />
+                  Disconnect all
+                </button>
+              )}
+            </>
           )}
         </div>
       )}

@@ -1,7 +1,7 @@
 "use client";
 
 import { ReactNode, useId, useState } from "react";
-import { Bell, Globe2, History, LayoutGrid, Moon, Network, Palette, Search, Wallet2, X } from "lucide-react";
+import { Bell, Globe2, History, LayoutGrid, Moon, Network, Palette, Search, Tags, Wallet2, X } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { AccentColorPicker } from "@/components/AccentColorPicker";
 import { HighContrastPreview } from "@/components/HighContrastPreview";
@@ -14,12 +14,19 @@ import { LanguageSelector } from "@/components/LanguageSelector";
 import { NotificationManageMenu } from "@/components/NotificationManageMenu";
 import { QuietHoursSettings } from "@/components/QuietHoursSettings";
 import { NetworkSwitcher } from "@/components/NetworkSwitcher";
+import { RecipientLabels } from "@/components/wallet/RecipientLabels";
+import { WalletBalanceOverview } from "@/components/wallet/WalletBalanceOverview";
+import { WalletIdentityCard } from "@/components/wallet/WalletIdentityCard";
 import { SettingsHistory } from "@/components/SettingsHistory";
 import { useCurrencyStore } from "@/store/useCurrencyStore";
 import { useFeedDensityStore } from "@/store/useFeedDensityStore";
+import { useTradeEntryModeStore } from "@/store/useTradeEntryModeStore";
 import { useThemeStore } from "@/store/useThemeStore";
 import { useOnboardingStore } from "@/store/useOnboardingStore";
 import { useGuidedTourStore } from "@/store/useGuidedTourStore";
+import { useWalletStore } from "@/store/useWalletStore";
+import { useReceiveAddress } from "@/hooks/useReceiveAddress";
+import { networkLabel } from "@/lib/stellarAddress";
 import { Button } from "@/components/ui/button";
 import { RotateCcw } from "lucide-react";
 import { searchSettings, type SettingsSearchEntry } from "@/lib/settingsSearch";
@@ -186,6 +193,11 @@ export function PreferencesHub() {
           </div>
           <CurrencySelector />
         </div>
+        <div className="border-t border-border pt-4">
+          <SettingAnchor id="setting-trade-entry-mode">
+            <TradeEntryModeRow />
+          </SettingAnchor>
+        </div>
       </PreferencesSection>
 
       <PreferencesSection
@@ -195,6 +207,26 @@ export function PreferencesHub() {
         description="Preview what a network change affects before switching."
       >
         <NetworkSwitcher />
+      </PreferencesSection>
+
+      <PreferencesSection
+        id="prefs-wallets"
+        icon={<Wallet2 size={16} aria-hidden="true" />}
+        title="Connected wallets"
+        description="Compare balances and share a public wallet identity."
+      >
+        <WalletTools />
+      </PreferencesSection>
+
+      <PreferencesSection
+        id="prefs-recipients"
+        icon={<Tags size={16} aria-hidden="true" />}
+        title="Recipient labels"
+        description="Name public Stellar addresses you use often. Labels are saved only in this browser."
+      >
+        <SettingAnchor id="setting-recipient-labels">
+          <RecipientLabels />
+        </SettingAnchor>
       </PreferencesSection>
 
       <PreferencesSection
@@ -255,6 +287,81 @@ export function PreferencesHub() {
   );
 }
 
+function WalletTools() {
+  const connectedWallets = useWalletStore((s) => s.wallets);
+  const selectedNetwork = useWalletStore((s) => s.network);
+  const receive = useReceiveAddress();
+  const wallets = connectedWallets.length > 0
+    ? connectedWallets
+    : receive.address ? [{ publicKey: receive.address }] : [];
+  const network = connectedWallets.length > 0 ? networkLabel(selectedNetwork) : receive.network;
+
+  return (
+    <>
+      <SettingAnchor id="setting-wallet-balances">
+        <h3 className="mb-2 text-sm font-medium">Wallet balances</h3>
+        <WalletBalanceOverview wallets={wallets} network={network} />
+      </SettingAnchor>
+      <SettingAnchor id="setting-wallet-identity">
+        <div className="border-t border-border pt-4">
+          <h3 className="mb-2 text-sm font-medium">QR identity card</h3>
+          <WalletIdentityCard wallets={wallets} network={network} />
+        </div>
+      </SettingAnchor>
+    </>
+  );
+}
+
+function TradeEntryModeRow() {
+  const mode = useTradeEntryModeStore((s) => s.mode);
+  const setMode = useTradeEntryModeStore((s) => s.setMode);
+  const labelId = useId();
+
+  const options = [
+    { value: "asset" as const, label: "Asset units" },
+    { value: "currency" as const, label: "Display currency" },
+  ];
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <p id={labelId} className="text-xs font-medium text-foreground">
+          Default trade amount entry
+        </p>
+        <p className="text-xs text-foreground-muted">
+          New trade forms start in this mode. You can still switch modes on any
+          form; switching keeps the current value or requests a fresh quote.
+        </p>
+      </div>
+      <div
+        role="radiogroup"
+        aria-labelledby={labelId}
+        className="inline-flex shrink-0 rounded-lg border border-border p-0.5"
+      >
+        {options.map((option) => {
+          const selected = mode === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => setMode(option.value)}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                selected
+                  ? "bg-foreground/10 text-foreground"
+                  : "text-foreground-muted hover:text-foreground"
+              }`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function ChartPaletteRow() {
   const chartPalette = useThemeStore((s) => s.chartPalette);
   const setChartPalette = useThemeStore((s) => s.setChartPalette);
@@ -293,11 +400,11 @@ function ChartPaletteRow() {
 }
 
 function ReplayOnboardingRow() {
-  const reset = useOnboardingStore((s) => s.reset);
+  const restart = useOnboardingStore((s) => s.restart);
   const replayTour = useGuidedTourStore((s) => s.replay);
 
   const handleReplay = () => {
-    reset();
+    restart();
     replayTour();
   };
 
@@ -307,7 +414,8 @@ function ReplayOnboardingRow() {
         <p className="text-xs font-medium text-foreground">Guided tour</p>
         <p className="text-xs text-foreground-muted">
           Replays the intro walkthrough and the contextual spotlight tour of
-          the wallet, signal feed, and comparison view.
+          the wallet, signal feed, comparison view, and the guided
+          first-session signal review.
         </p>
       </div>
       <Button size="sm" variant="outline" className="gap-1.5" onClick={handleReplay}>

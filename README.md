@@ -1,26 +1,47 @@
-# Project
+# Copy Rules
 
-## API Versioning
+Copy rules let you control how text is transformed when it is copied.
 
-This server exposes a versioned REST API using **URI-based versioning**.
+## Copy-rule presets
 
-- The current stable version is **v1**.
-- Requests without an explicit version resolve to the **default version (v1)**.
-- Requests for an unsupported version (e.g. `/v2/...`) return a predictable `404 Not Found` instead of silently falling through to another version.
+Presets are editable starting configurations for common copy-rule combinations. They are meant as a convenient baseline, not a guarantee of any particular outcome.
 
-### Examples
+Each preset:
 
-| Request | Resolves to |
+- **Previews its changes** before anything is applied, so you can review exactly what the preset would do.
+- **Avoids risk-free claims** — preset descriptions describe what the rules do, not outcomes they cannot promise.
+- **Lets you edit or reset every value** — every field in a preset can be changed, and you can reset a preset back to its original values at any time.
+
+### Using a preset
+
+1. Pick a preset that matches your workflow.
+2. Review the preview of the changes it would apply.
+3. Edit any value you want to adjust, or reset the preset to its defaults.
+4. Apply the preset to your copy rules.
+
+Presets are starting points only. Review the preview and adjust values to fit your needs before applying.
+
+## Security Headers & CSP
+
+`next.config.mjs` sets HTTP security headers on every route via `async headers()`:
+`Content-Security-Policy`, `X-Frame-Options: DENY`, `Referrer-Policy:
+strict-origin-when-cross-origin` and a restrictive `Permissions-Policy`
+(camera, microphone, geolocation, sensors, payment, USB, etc. disabled).
+
+CSP sources currently allowed (update the constants in `next.config.mjs` when
+adding a third-party integration):
+
+| Directive | Sources |
 | --- | --- |
-| `GET /health` | default version (`v1`) |
-| `GET /v1/health` | explicit `v1` |
-| `GET /v2/health` | `404 Not Found` (unsupported version) |
+| `script-src` | `'self' 'unsafe-inline' 'unsafe-eval'`, `https://*.sentry.io`, `https://*.ingest.sentry.io` |
+| `connect-src` | `'self'`, Sentry ingest, Stellar Horizon (`horizon.stellar.org`, `horizon-testnet.stellar.org`, `horizon-futurenet.stellar.org`), Soroban RPC (`soroban-testnet.stellar.org`, `soroban-mainnet.stellar.org`), `https://stellar.expert`, and the matching `wss://` Horizon/Soroban WebSocket origins |
+| `img-src` | `'self' data: blob: https:` (avatars, chart snapshots) |
+| `style-src` | `'self' 'unsafe-inline'` |
+| `worker-src` | `'self' blob:` (service worker / push notifications) |
+| `frame-ancestors` | `'none'` |
 
-### Adding a new version
-
-Found a vulnerability? Please don't open a public issue — see
-[SECURITY.md](SECURITY.md) for how to report it privately, supported
-versions, and our disclosure policy.
+Verify locally with `curl -I http://localhost:3000` against a production build
+(`npm run build && npm start`).
 
 ## Tech Stack
 
@@ -137,6 +158,12 @@ Budget thresholds (defined in `lighthouserc.js`):
 To adjust a budget: edit the `assertions` block in `lighthouserc.js` and document the reason in your PR.
 
 Lighthouse reports are uploaded as CI artifacts (`lighthouse-reports/`) for debugging failed runs.
+
+## Contributing
+
+We welcome contributions from external contributors. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for local setup, environment variables, dev/test/lint/e2e/Storybook commands, branch and
+commit conventions, and the pull request review process.
 
 ## Additional documentation
 
@@ -282,3 +309,12 @@ Both runners execute automatically in CI on every push/PR. The **Test (Jest)** s
 1. Bump the default version in the NestJS bootstrap (`app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' })`).
 2. Annotate controllers/handlers with `@Version('2')` where the new version applies.
 3. Add e2e coverage for the new version alongside the existing default/explicit/unsupported cases.
+
+<!-- handsoff-issue-1255 -->
+- #1255: Show progress and recovery actions during trustline creation
+
+<!-- handsoff-issue-1256 -->
+- #1256: Display issuer authorization controls in asset details
+
+<!-- handsoff-issue-1257 -->
+- #1257: Add issuer-based filters to asset search results
