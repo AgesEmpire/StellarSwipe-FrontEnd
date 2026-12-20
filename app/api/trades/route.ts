@@ -54,6 +54,10 @@ type ActivityEntry = {
   amountOut: string;
   timestamp: string;
   stellarExpertUrl: string;
+  /** Originating signal id, when the trade was copied from a signal. */
+  signalId?: string;
+  /** Provider that published the originating signal, when known. */
+  providerId?: string;
 };
 
 /**
@@ -410,7 +414,21 @@ export async function GET(req: NextRequest) {
   );
 }
 
-
+/**
+ * Resolves the originating signal/provider for a transaction when the client
+ * recorded it at submission time. Returns undefined for unknown or archived
+ * signals so receipts never render a broken source link.
+ */
+function resolveSignalSource(
+  txHash: string,
+  signalId: string | undefined,
+  providerId: string | undefined
+): { signalId: string; providerId?: string } | undefined {
+  if (!signalId || !txHash) return undefined;
+  // Archived signals are marked with an "archived:" prefix and must not link.
+  if (signalId.startsWith("archived:")) return undefined;
+  return providerId ? { signalId, providerId } : { signalId };
+}
 
   const records = Array.isArray(payload._embedded?.records) ? payload._embedded!.records! : [];
   const entries = records
