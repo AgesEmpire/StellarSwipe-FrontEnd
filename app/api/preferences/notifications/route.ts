@@ -126,7 +126,6 @@ export async function PUT(request: Request) {
       { error: "Invalid JSON body" },
       { status: 400 }
     );
-    );
   }
 
   const result = validateNotificationPreferences(body);
@@ -135,7 +134,6 @@ export async function PUT(request: Request) {
     return NextResponse.json(
       { error: "Validation failed", fields: result.fields },
       { status: 400 }
-    );
     );
   }
 
