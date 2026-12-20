@@ -38,6 +38,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     shortcuts: [
       { keys: "F", description: "Focus the signal feed filters" },
       { keys: "N", description: "New journal entry" },
+      { keys: "S", description: "Focus the swap amount input" },
       { keys: "T", description: "Toggle theme (light/dark)" },
       { keys: "R", description: "Refresh data on the current page" },
       { keys: "Arrow Up / Arrow Down", description: "Move focus between signals" },
@@ -50,6 +51,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     icon: Layers,
     shortcuts: [
       { keys: "?", description: "Open or close this keyboard shortcuts overlay" },
+      { keys: "/", description: "Open the token/command search modal" },
       { keys: "⌘K / Ctrl+K", description: "Open command palette" },
       { keys: "Escape", description: "Close any open modal or overlay" },
     ],

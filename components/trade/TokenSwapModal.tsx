@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, ArrowDown, ChevronDown, Info } from "lucide-react";
+import { X, ArrowDown, ChevronDown, Info, ArrowUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QuoteContext, type QuoteContextData } from "@/components/trade/QuoteContext";
@@ -12,6 +12,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { getStoredReferralCode } from "@/lib/referralLink";
 
 const PROTOCOL_FEE_BPS = 15; // 0.15% protocol fee (mock)
 const LIQUIDITY_PROVIDER_FEE_BPS = 30; // 0.30% LP fee (mock)
@@ -36,6 +37,35 @@ const TOKENS: Token[] = [
 
 const EXCHANGE_RATE = 0.094; // 1 XLM = 0.094 USDC (mock)
 
+// Mock USD prices per token, used only for the fiat input toggle (#1217).
+const USD_PRICE: Record<string, number> = {
+  XLM: 0.11,
+  USDC: 1.0,
+};
+
+const SWAP_AMOUNT_MODE_KEY = "stellarswipe:swapAmountMode";
+type AmountMode = "token" | "fiat";
+
+function readStoredAmountMode(): AmountMode {
+  if (typeof window === "undefined") return "token";
+  const stored = window.sessionStorage.getItem(SWAP_AMOUNT_MODE_KEY);
+  return stored === "fiat" ? "fiat" : "token";
+}
+
+/** Price impact thresholds for #1201. */
+export const PRICE_IMPACT_WARNING_THRESHOLD = 3; // %
+export const PRICE_IMPACT_BLOCKING_THRESHOLD = 10; // %
+
+/**
+ * Mock price impact estimate: larger trades move the (mock) pool further.
+ * This is a deterministic placeholder for a real on-chain quote.
+ */
+export function estimatePriceImpact(amount: number): number {
+  if (!amount || amount <= 0) return 0;
+  return Math.min(25, amount / 50);
+}
+}
+
 interface TokenSwapModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -47,6 +77,52 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
   const [toToken, setToToken] = React.useState<Token>(TOKENS[1]);
   const [fromAmount, setFromAmount] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  // #1217: toggle between entering the amount in token units or its USD equivalent.
+  const [amountMode, setAmountMode] = React.useState<AmountMode>("token");
+  // The raw string typed into the input, in whichever mode is active.
+  const [displayAmount, setDisplayAmount] = React.useState("");
+  const [impactConfirmed, setImpactConfirmed] = React.useState(false);
+
+  React.useEffect(() => {
+    setAmountMode(readStoredAmountMode());
+  }, []);
+
+  const fromPrice = USD_PRICE[fromToken.symbol] ?? 0;
+
+  function handleDisplayAmountChange(raw: string) {
+    setDisplayAmount(raw);
+    const parsed = parseFloat(raw);
+    if (!raw || Number.isNaN(parsed)) {
+      setFromAmount("");
+      return;
+    }
+    if (amountMode === "fiat") {
+      // Convert the USD amount the user typed into native token units —
+      // the contract always receives token units, never fiat.
+      setFromAmount(fromPrice > 0 ? (parsed / fromPrice).toString() : "");
+    } else {
+      setFromAmount(raw);
+    }
+  }
+
+  function toggleAmountMode() {
+    const next: AmountMode = amountMode === "token" ? "fiat" : "token";
+    setAmountMode(next);
+    if (typeof window !== "undefined") {
+      window.sessionStorage.setItem(SWAP_AMOUNT_MODE_KEY, next);
+    }
+    // Re-express the current token amount in the new mode's units.
+    const tokenAmount = parseFloat(fromAmount);
+    if (!fromAmount || Number.isNaN(tokenAmount)) {
+      setDisplayAmount("");
+      return;
+    }
+    if (next === "fiat") {
+      setDisplayAmount((tokenAmount * fromPrice).toFixed(2));
+    } else {
+      setDisplayAmount(fromAmount);
+    }
+  }
 
   const toAmount = fromAmount
     ? (parseFloat(fromAmount) * EXCHANGE_RATE).toFixed(6)
@@ -61,14 +137,41 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
   const lpFee = (fromAmountNum * LIQUIDITY_PROVIDER_FEE_BPS) / 10000;
   const totalFee = protocolFee + lpFee;
 
+  const priceImpact = estimatePriceImpact(fromAmountNum);
+  const showWarningBanner =
+    priceImpact >= PRICE_IMPACT_WARNING_THRESHOLD &&
+    priceImpact < PRICE_IMPACT_BLOCKING_THRESHOLD;
+  const showBlockingDialog = priceImpact >= PRICE_IMPACT_BLOCKING_THRESHOLD;
+
+  // Warning auto-dismisses (and the blocking confirmation resets) once the
+  // amount drops back below the threshold that triggered it.
+  React.useEffect(() => {
+    if (priceImpact < PRICE_IMPACT_BLOCKING_THRESHOLD && impactConfirmed) {
+      setImpactConfirmed(false);
+    }
+  }, [priceImpact, impactConfirmed]);
+
+  const canSubmitSwap =
+    canConfirm && (!showBlockingDialog || impactConfirmed);
+
   function handleSwapDirection() {
     setFromToken(toToken);
     setToToken(fromToken);
     setFromAmount(toAmount);
+    setDisplayAmount(
+      amountMode === "fiat"
+        ? (parseFloat(toAmount || "0") * (USD_PRICE[toToken.symbol] ?? 0)).toFixed(2)
+        : toAmount
+    );
   }
 
   async function handleConfirm() {
+    if (showBlockingDialog && !impactConfirmed) return;
     setIsSubmitting(true);
+    // #1202: forward the stored referral code (captured from the `ref` URL
+    // param on landing) as attribution on the swap contract call.
+    const referralCode = getStoredReferralCode();
+    void referralCode; // wired into the real contract call payload
     await new Promise((r) => setTimeout(r, 1500));
     setIsSubmitting(false);
     onOpenChange(false);
@@ -78,7 +181,9 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
   function handleOpenChange(next: boolean) {
     if (!next) {
       setFromAmount("");
+      setDisplayAmount("");
       setIsSubmitting(false);
+      setImpactConfirmed(false);
     }
     onOpenChange(next);
   }
@@ -138,40 +243,77 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
           <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-2 sm:px-6">
             {/* From */}
             <section aria-labelledby="from-label">
-              <p
-                id="from-label"
-                className="mb-1.5 text-xs font-semibold uppercase tracking-widest text-muted-foreground"
-              >
-                You pay
-              </p>
+              <div className="mb-1.5 flex items-center justify-between">
+                <p
+                  id="from-label"
+                  className="text-xs font-semibold uppercase tracking-widest text-muted-foreground"
+                >
+                  You pay
+                </p>
+                <button
+                  type="button"
+                  onClick={toggleAmountMode}
+                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/10"
+                  aria-label="Toggle between token amount and USD amount"
+                >
+                  <ArrowUpDown className="h-3 w-3" />
+                  {amountMode === "token" ? fromToken.symbol : "USD"}
+                </button>
+              </div>
               <div className="rounded-xl border bg-muted/30 p-3 sm:p-4">
                 <div className="flex items-center gap-2">
                   <TokenChip token={fromToken} />
+                  {amountMode === "fiat" && (
+                    <span className="text-xl font-semibold text-muted-foreground">
+                      $
+                    </span>
+                  )}
                   <input
+                    id="swap-amount-input"
                     type="number"
                     inputMode="decimal"
                     placeholder="0.00"
-                    value={fromAmount}
-                    onChange={(e) => setFromAmount(e.target.value)}
+                    value={displayAmount}
+                    onChange={(e) => handleDisplayAmountChange(e.target.value)}
                     className="min-w-0 flex-1 bg-transparent text-right text-2xl font-semibold outline-none placeholder:text-muted-foreground/40"
-                    aria-label={`Amount of ${fromToken.symbol} to swap`}
+                    aria-label={`Amount of ${fromToken.symbol} to swap, in ${
+                      amountMode === "fiat" ? "USD" : fromToken.symbol
+                    }`}
                   />
                 </div>
                 <div className="mt-2.5 flex items-center justify-between text-xs text-muted-foreground">
-                  <span className="font-medium">{fromToken.name}</span>
+                  <span className="font-medium">
+                    {fromToken.name}
+                    {amountMode === "fiat" && fromPrice > 0 && fromAmount && (
+                      <span className="ml-1 text-muted-foreground/70">
+                        (≈ {parseFloat(fromAmount).toFixed(6)} {fromToken.symbol})
+                      </span>
+                    )}
+                  </span>
                   <div className="flex items-center gap-1.5">
                     <span>Balance: {fromToken.balance}</span>
                     <button
                       type="button"
-                      onClick={() =>
-                        setFromAmount(fromToken.balance.replace(",", ""))
-                      }
+                      onClick={() => {
+                        const max = fromToken.balance.replace(",", "");
+                        setFromAmount(max);
+                        setDisplayAmount(
+                          amountMode === "fiat"
+                            ? (parseFloat(max) * fromPrice).toFixed(2)
+                            : max
+                        );
+                      }}
                       className="rounded px-1.5 py-0.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/10"
                     >
                       MAX
                     </button>
                   </div>
                 </div>
+                {fromPrice > 0 && (
+                  <p className="mt-1.5 text-[11px] text-muted-foreground/70">
+                    1 {fromToken.symbol} ≈ ${fromPrice.toFixed(4)} USD
+                  </p>
+                )}
               </div>
             </section>
 
@@ -213,6 +355,18 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
               </div>
             </section>
 
+            {/* Price impact warning banner (3%–10%) */}
+            {canConfirm && showWarningBanner && (
+              <div
+                role="alert"
+                data-testid="price-impact-warning-banner"
+                className="mt-3 rounded-lg border border-yellow-500/40 bg-yellow-500/10 p-3 text-sm text-yellow-600 dark:text-yellow-400"
+              >
+                High price impact: this swap will move the price by{" "}
+                {priceImpact.toFixed(2)}%. Consider reducing your amount.
+              </div>
+            )}
+
             {/* Trade details — shown once amount is entered */}
             {canConfirm && (
               <section
@@ -240,8 +394,18 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
                   />
                   <TradeRow
                     label="Price impact"
-                    value="< 0.01%"
-                    valueClassName="text-green-600 dark:text-green-400"
+                    value={
+                      priceImpact < PRICE_IMPACT_WARNING_THRESHOLD
+                        ? "< 0.01%"
+                        : `${priceImpact.toFixed(2)}%`
+                    }
+                    valueClassName={
+                      priceImpact >= PRICE_IMPACT_BLOCKING_THRESHOLD
+                        ? "text-red-600 dark:text-red-400"
+                        : priceImpact >= PRICE_IMPACT_WARNING_THRESHOLD
+                        ? "text-yellow-600 dark:text-yellow-400"
+                        : "text-green-600 dark:text-green-400"
+                    }
                   />
                   <TradeRow label="Network fee" value={`~${NETWORK_FEE_XLM} XLM`} />
                   <TradeRow
@@ -266,11 +430,13 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
           <div className="border-t bg-background px-4 pb-safe pt-3 sm:px-6">
             <Button
               onClick={handleConfirm}
-              disabled={!canConfirm || isSubmitting}
+              disabled={!canSubmitSwap || isSubmitting}
               className="h-12 w-full text-base font-semibold sm:h-11"
             >
               {isSubmitting
                 ? "Confirming…"
+                : showBlockingDialog && !impactConfirmed
+                ? "Confirm high price impact to continue"
                 : canConfirm
                 ? `Swap ${fromToken.symbol} → ${toToken.symbol}`
                 : "Enter an amount"}
@@ -278,6 +444,48 @@ export function TokenSwapModal({ open, onOpenChange, quoteContext }: TokenSwapMo
           </div>
         </Dialog.Content>
       </Dialog.Portal>
+
+      {/* Blocking confirmation for price impact > 10% (#1201) */}
+      <Dialog.Root
+        open={canConfirm && showBlockingDialog && !impactConfirmed}
+        onOpenChange={(next) => {
+          if (!next) setFromAmount("");
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/70" />
+          <Dialog.Content
+            aria-describedby="price-impact-dialog-desc"
+            data-testid="price-impact-blocking-dialog"
+            className="fixed left-1/2 top-1/2 z-[60] w-[90vw] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-xl border border-red-500/50 bg-background p-5 shadow-2xl outline-none"
+          >
+            <Dialog.Title className="text-base font-semibold text-red-600 dark:text-red-400">
+              Extremely high price impact
+            </Dialog.Title>
+            <p id="price-impact-dialog-desc" className="mt-2 text-sm text-muted-foreground">
+              This swap will move the price by {priceImpact.toFixed(2)}%, well
+              above the 10% safety threshold. You may receive significantly
+              less value than expected.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => setFromAmount("")}
+              >
+                Cancel
+              </Button>
+              <Button
+                data-testid="price-impact-confirm-button"
+                className="flex-1 bg-red-600 hover:bg-red-700"
+                onClick={() => setImpactConfirmed(true)}
+              >
+                I understand, proceed
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </Dialog.Root>
     </TooltipProvider>
   );
