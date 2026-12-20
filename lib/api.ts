@@ -55,6 +55,37 @@ export interface Signal {
   changedFields?: SignalRevisionField[];
 }
 
+export interface LiquidityToken {
+  /** Token symbol, e.g. "XLM" */
+  symbol: string;
+  /** Optional URL for the token logo */
+  logoUrl?: string;
+}
+
+export interface LiquidityPosition {
+  /** Unique identifier for the LP position */
+  id: string;
+  /** Pool identifier the position belongs to */
+  poolId: string;
+  /** Token pair for the pool */
+  tokenA: LiquidityToken;
+  tokenB: LiquidityToken;
+  /** Amount of tokenA deposited by the user */
+  depositedA: number;
+  /** Amount of tokenB deposited by the user */
+  depositedB: number;
+  /** Current total USD value of the position */
+  currentValueUsd: number;
+  /** Unclaimed fees accrued to the position, in USD */
+  unclaimedFeesUsd: number;
+  /** Optional share of the pool held by the position, as a percentage */
+  poolShare?: number;
+}
+
+export interface LiquidityPositionsResponse {
+  positions: LiquidityPosition[];
+}
+
 async function apiFetch<T>(url: string, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
@@ -117,5 +148,30 @@ export async function fetchSubscriptions(
   return apiFetch<SubscriptionsResponse>(
     `/api/subscriptions${query ? `?${query}` : ""}`,
     params.signal
+  );
+}
+
+/**
+ * Fetch active liquidity positions for a wallet address from
+ * `/api/liquidity/positions`.
+ *
+ * @param address - The connected wallet address.
+ * @param signal - Optional AbortSignal to cancel the request.
+ * @returns A {@link LiquidityPositionsResponse} containing the user's
+ *   active LP positions (token pair, deposited amounts, current value and
+ *   unclaimed fees).
+ *
+ * @example
+ * const { positions } = await fetchLiquidityPositions(walletAddress);
+ */
+export async function fetchLiquidityPositions(
+  address: string,
+  signal?: AbortSignal
+): Promise<LiquidityPositionsResponse> {
+  const qs = new URLSearchParams();
+  qs.set("address", address);
+  return apiFetch<LiquidityPositionsResponse>(
+    `/api/liquidity/positions?${qs.toString()}`,
+    signal
   );
 }

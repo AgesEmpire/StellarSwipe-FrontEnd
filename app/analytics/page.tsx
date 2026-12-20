@@ -11,6 +11,10 @@ import { usePeriodComparison } from "@/hooks/usePeriodComparison";
 import { type ComparisonGranularity } from "@/lib/comparison";
 import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 import { DateRangePicker, type DateRange } from "@/components/DateRangePicker";
+import {
+  AnalyticsStatsSkeleton,
+  ChartSkeleton,
+} from "@/components/skeletons";
 import { parseAnalyticsRange, serializeAnalyticsRange } from "@/lib/analyticsDateRange";
 import {
   useSavedAnalyticsViewStore,
@@ -24,7 +28,7 @@ const PortfolioAllocationChart = dynamic(
       default: mod.PortfolioAllocationChart,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <ChartSkeleton className="h-48" />,
     ssr: false,
   }
 );
@@ -35,7 +39,7 @@ const PnLWidget = dynamic(
       default: mod.PnLWidget,
     })),
   {
-    loading: () => <div className="animate-pulse h-48 bg-white/10 rounded" />,
+    loading: () => <ChartSkeleton className="h-48" />,
     ssr: false,
   }
 );
@@ -46,7 +50,7 @@ const PerformanceDashboard = dynamic(
       (m) => m.PerformanceDashboard
     ),
   {
-    loading: () => <div className="animate-pulse h-64 bg-white/10 rounded" />,
+    loading: () => <AnalyticsStatsSkeleton />,
     ssr: false,
   }
 );
@@ -266,6 +270,15 @@ function AnalyticsPageInner() {
   const [refreshStatus, setRefreshStatus] = useState<RefreshStatus>("idle");
   const statusResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Initial data fetch / wallet connection loading state (#1196)
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+
+  useEffect(() => {
+    // Show skeletons until the first data fetch settles.
+    const id = window.setTimeout(() => setIsInitialLoading(false), 0);
+    return () => window.clearTimeout(id);
+  }, []);
+
   useEffect(() => {
     const range = parseAnalyticsRange(searchParams.toString());
     if (range) setCustomRange(range);
@@ -372,7 +385,9 @@ function AnalyticsPageInner() {
           </div>
         </div>
 
-        {allocationView === "aggregate" ? (
+        {isInitialLoading ? (
+          <ChartSkeleton className="h-64" />
+        ) : allocationView === "aggregate" ? (
           <PortfolioAllocationChart />
         ) : availableWallets.length === 0 ? (
           <p className="text-sm text-foreground-muted">
@@ -413,21 +428,25 @@ function AnalyticsPageInner() {
       </div>
 
       {/* Period-over-period comparison statistics below the chart */}
-      <PeriodComparisonWidget
-        pnl={pnl}
-        winRate={winRate}
-        totalTrades={totalTrades}
-        priorPnl={priorPnl}
-        priorWinRate={priorWinRate}
-        priorTotalTrades={priorTotalTrades}
-        granularity={granularity}
-        onGranularityChange={setGranularity}
-        isDemo={isDemo}
-      />
+      {isInitialLoading ? (
+        <AnalyticsStatsSkeleton />
+      ) : (
+        <PeriodComparisonWidget
+          pnl={pnl}
+          winRate={winRate}
+          totalTrades={totalTrades}
+          priorPnl={priorPnl}
+          priorWinRate={priorWinRate}
+          priorTotalTrades={priorTotalTrades}
+          granularity={granularity}
+          onGranularityChange={setGranularity}
+          isDemo={isDemo}
+        />
+      )}
 
       <PnLWidget />
 
-      <PerformanceDashboard />
+      {isInitialLoading ? <AnalyticsStatsSkeleton /> : <PerformanceDashboard />}
     </div>
   );
 }

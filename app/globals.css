@@ -667,7 +667,7 @@
   .shadow-elevation-2 { box-shadow: var(--shadow-2); }
   .shadow-elevation-3 { box-shadow: var(--shadow-3); }
 
-  /* Shimmer sweep used by skeleton loading states (see #512) */
+  /* Shimmer sweep used by skeleton loading states (see #512, #1196) */
   @keyframes shimmer-sweep {
     from { background-position: -150% 0; }
     to   { background-position: 150% 0; }
@@ -694,6 +694,48 @@
   @media (prefers-reduced-motion: reduce) {
     .skeleton-shimmer::after { animation: none; }
   }
+
+  /*
+   * Shared skeleton primitive (#1196).
+   * Base fill uses the surface/foreground tokens so placeholders adapt to
+   * dark, light and high-contrast themes automatically. Combine with
+   * `.skeleton-shimmer` for the animated sweep.
+   */
+  .skeleton {
+    background-color: hsl(var(--foreground) / 0.08);
+    border-radius: calc(var(--radius) - 0.25rem);
+    pointer-events: none;
+    user-select: none;
+  }
+  .skeleton-surface {
+    background-color: hsl(var(--surface-high));
+  }
+  .skeleton-text {
+    height: 0.75rem;
+    border-radius: 9999px;
+  }
+  .skeleton-circle {
+    border-radius: 9999px;
+  }
+  .skeleton-card {
+    background-color: hsl(var(--surface));
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--radius);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton {
+      animation: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .skeleton,
+    .skeleton-surface,
+    .skeleton-card {
+      background-color: Canvas;
+      border: 1px solid GrayText;
+    }
+  }
+=======
 }
 
 /* ── Reduced-motion overrides ───────────────────────────────────────────── */

@@ -1,30 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
-
-interface PoolReserves {
-  tokenA: number;
-  tokenB: number;
-  symbolA: string;
-  symbolB: string;
-  totalLpSupply: number;
-}
-
-interface UserPosition {
-  lpBalance: number;
-}
-
-const POOL: PoolReserves = {
-  tokenA: 125000,
-  tokenB: 62500,
-  symbolA: "USDC",
-  symbolB: "ETH",
-  totalLpSupply: 88000,
-};
-
-const USER: UserPosition = {
-  lpBalance: 4400,
-};
+import { useEffect, useMemo, useState } from "react";
+import { useWallet } from "@/hooks/useWallet";
+import { useLiquidityPositions } from "@/hooks/useLiquidityPositions";
+import LiquidityPositionSummaryCard from "@/components/liquidity/LiquidityPositionSummaryCard";
+import { PoolListSkeleton } from "@/components/skeletons";
 
 type Toast = { id: number; kind: "success" | "error"; message: string };
 
@@ -38,6 +18,9 @@ function format(value: number, decimals = 4): string {
 }
 
 export default function LiquidityPage() {
+  const { address, isConnected, isConnecting } = useWallet();
+  const { positions, isLoading, refresh } = useLiquidityPositions(address);
+
   const [tab, setTab] = useState<"deposit" | "withdraw">("deposit");
   const [amountA, setAmountA] = useState("");
   const [amountB, setAmountB] = useState("");
@@ -45,22 +28,35 @@ export default function LiquidityPage() {
   const [pending, setPending] = useState<PendingTx | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const ratio = POOL.tokenB / POOL.tokenA;
-  const sharePercent = POOL.totalLpSupply > 0 ? (USER.lpBalance / POOL.totalLpSupply) * 100 : 0;
+  const pool = positions[0]?.pool ?? null;
+  const userLpBalance = positions.reduce((sum, position) => sum + position.lpBalance, 0);
+
+  useEffect(() => {
+    if (isConnected && address) {
+      void refresh();
+    }
+  }, [isConnected, address, refresh]);
+
+  const ratio = pool && pool.tokenA > 0 ? pool.tokenB / pool.tokenA : 0;
+  const sharePercent =
+    pool && pool.totalLpSupply > 0 ? (userLpBalance / pool.totalLpSupply) * 100 : 0;
+=======
 
   const parsedA = Number(amountA) || 0;
   const parsedB = Number(amountB) || 0;
   const parsedLp = Number(lpAmount) || 0;
 
   const lpMinted = useMemo(() => {
-    if (POOL.totalLpSupply === 0) return 0;
-    const shareA = parsedA / POOL.tokenA;
-    const shareB = parsedB / POOL.tokenB;
-    return Math.min(shareA, shareB) * POOL.totalLpSupply;
-  }, [parsedA, parsedB]);
+    if (!pool || pool.totalLpSupply === 0) return 0;
+    const shareA = parsedA / pool.tokenA;
+    const shareB = parsedB / pool.tokenB;
+    return Math.min(shareA, shareB) * pool.totalLpSupply;
+  }, [parsedA, parsedB, pool]);
 
-  const withdrawA = POOL.totalLpSupply > 0 ? (parsedLp / POOL.totalLpSupply) * POOL.tokenA : 0;
-  const withdrawB = POOL.totalLpSupply > 0 ? (parsedLp / POOL.totalLpSupply) * POOL.tokenB : 0;
+  const withdrawA =
+    pool && pool.totalLpSupply > 0 ? (parsedLp / pool.totalLpSupply) * pool.tokenA : 0;
+  const withdrawB =
+    pool && pool.totalLpSupply > 0 ? (parsedLp / pool.totalLpSupply) * pool.tokenB : 0;
 
   function pushToast(kind: Toast["kind"], message: string) {
     const id = Date.now() + Math.random();
@@ -83,6 +79,10 @@ export default function LiquidityPage() {
   }
 
   function requestDeposit() {
+    if (!pool) {
+      pushToast("error", "No liquidity pool available");
+      return;
+    }
     if (parsedA <= 0 || parsedB <= 0) {
       pushToast("error", "Enter both token amounts to deposit");
       return;
@@ -91,34 +91,56 @@ export default function LiquidityPage() {
   }
 
   function requestWithdraw() {
+    if (!pool) {
+      pushToast("error", "No liquidity pool available");
+      return;
+    }
     if (parsedLp <= 0) {
       pushToast("error", "Enter an LP token amount to withdraw");
       return;
     }
-    if (parsedLp > USER.lpBalance) {
+    if (parsedLp > userLpBalance) {
       pushToast("error", "Amount exceeds your LP balance");
       return;
     }
     setPending({ type: "withdraw", lpBurned: parsedLp, amountA: withdrawA, amountB: withdrawB });
   }
 
+  function handleAddMore(positionId: string) {
+    const position = positions.find((p) => p.id === positionId);
+    if (position) {
+      setAmountA("");
+      setAmountB("");
+    }
+    setTab("deposit");
+  }
+
+  function handleWithdrawPosition(positionId: string) {
+    const position = positions.find((p) => p.id === positionId);
+    if (position) {
+      setLpAmount(String(position.lpBalance));
+    }
+    setTab("withdraw");
+  }
+
   function confirmTransaction() {
-    if (!pending) return;
+    if (!pending || !pool) return;
     try {
       if (pending.type === "deposit") {
         pushToast(
           "success",
-          `Deposited ${format(pending.amountA)} ${POOL.symbolA} and ${format(pending.amountB)} ${POOL.symbolB}`
+          `Deposited ${format(pending.amountA)} ${pool.symbolA} and ${format(pending.amountB)} ${pool.symbolB}`
         );
         setAmountA("");
         setAmountB("");
       } else {
         pushToast(
           "success",
-          `Withdrew ${format(pending.amountA)} ${POOL.symbolA} and ${format(pending.amountB)} ${POOL.symbolB}`
+          `Withdrew ${format(pending.amountA)} ${pool.symbolA} and ${format(pending.amountB)} ${pool.symbolB}`
         );
         setLpAmount("");
       }
+      void refresh();
     } catch {
       pushToast("error", "Transaction failed. Please try again.");
     } finally {
@@ -126,24 +148,44 @@ export default function LiquidityPage() {
     }
   }
 
+  if (isLoading || isConnecting) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-8">
+        <h1 className="mb-6 text-2xl font-semibold">Liquidity</h1>
+        <PoolListSkeleton rows={2} />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-2xl px-4 py-8">
       <h1 className="mb-6 text-2xl font-semibold">Liquidity</h1>
 
-      <div className="mb-6 grid grid-cols-2 gap-4 rounded-lg border p-4 text-sm">
-        <div>
-          <div className="text-gray-500">Pool Reserves</div>
-          <div className="font-medium">
-            {format(POOL.tokenA, 2)} {POOL.symbolA} / {format(POOL.tokenB, 2)} {POOL.symbolB}
+      <LiquidityPositionSummaryCard
+        positions={positions}
+        onWithdraw={handleWithdrawPosition}
+        onAddMore={handleAddMore}
+        onConnect={() => {
+          void refresh();
+        }}
+      />
+
+      {pool && (
+        <div className="mb-6 grid grid-cols-2 gap-4 rounded-lg border p-4 text-sm">
+          <div>
+            <div className="text-gray-500">Pool Reserves</div>
+            <div className="font-medium">
+              {format(pool.tokenA, 2)} {pool.symbolA} / {format(pool.tokenB, 2)} {pool.symbolB}
+            </div>
+          </div>
+          <div>
+            <div className="text-gray-500">Your Position</div>
+            <div className="font-medium">
+              {format(userLpBalance, 2)} LP ({format(sharePercent, 2)}%)
+            </div>
           </div>
         </div>
-        <div>
-          <div className="text-gray-500">Your Position</div>
-          <div className="font-medium">
-            {format(USER.lpBalance, 2)} LP ({format(sharePercent, 2)}%)
-          </div>
-        </div>
-      </div>
+      )}
 
       <div className="mb-4 flex gap-2">
         <button
@@ -165,7 +207,7 @@ export default function LiquidityPage() {
       {tab === "deposit" ? (
         <div className="space-y-4 rounded-lg border p-4">
           <label className="block">
-            <span className="mb-1 block text-sm text-gray-500">{POOL.symbolA} amount</span>
+            <span className="mb-1 block text-sm text-gray-500">{pool?.symbolA ?? "Token A"} amount</span>
             <input
               type="number"
               min="0"
@@ -176,7 +218,7 @@ export default function LiquidityPage() {
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-sm text-gray-500">{POOL.symbolB} amount</span>
+            <span className="mb-1 block text-sm text-gray-500">{pool?.symbolB ?? "Token B"} amount</span>
             <input
               type="number"
               min="0"
@@ -211,8 +253,8 @@ export default function LiquidityPage() {
             />
           </label>
           <div className="text-sm text-gray-500">
-            You will receive: <span className="font-medium">{format(withdrawA)} {POOL.symbolA}</span> and{" "}
-            <span className="font-medium">{format(withdrawB)} {POOL.symbolB}</span>
+            You will receive: <span className="font-medium">{format(withdrawA)} {pool?.symbolA ?? "Token A"}</span> and{" "}
+            <span className="font-medium">{format(withdrawB)} {pool?.symbolB ?? "Token B"}</span>
           </div>
           <button
             type="button"
@@ -232,11 +274,11 @@ export default function LiquidityPage() {
               {pending.type === "deposit" ? (
                 <>
                   <div className="flex justify-between">
-                    <span className="text-gray-500">{POOL.symbolA} deposit</span>
+                    <span className="text-gray-500">{pool?.symbolA ?? "Token A"} deposit</span>
                     <span>{format(pending.amountA)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-gray-500">{POOL.symbolB} deposit</span>
+                    <span className="text-gray-500">{pool?.symbolB ?? "Token B"} deposit</span>
                     <span>{format(pending.amountB)}</span>
                   </div>
                   <div className="flex justify-between">
@@ -251,11 +293,11 @@ export default function LiquidityPage() {
                     <span>{format(pending.lpBurned)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-gray-500">{POOL.symbolA} received</span>
+                    <span className="text-gray-500">{pool?.symbolA ?? "Token A"} received</span>
                     <span>{format(pending.amountA)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-gray-500">{POOL.symbolB} received</span>
+                    <span className="text-gray-500">{pool?.symbolB ?? "Token B"} received</span>
                     <span>{format(pending.amountB)}</span>
                   </div>
                 </>
