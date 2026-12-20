@@ -25,6 +25,8 @@ function parseMaxCopyAmount(raw: string | null): number {
 const HIDE_ZERO_BALANCE_KEY = "handsoff:hide-zero-balance";
 const RECENT_RECIPIENTS_KEY = "handsoff:recent-recipients";
 
+const BUDGET_STORAGE_KEY = "copy-trading-daily-budget";
+
 function SignalFeedSkeleton() {
   return (
     <div
@@ -1012,6 +1014,7 @@ export default function AppPage() {
   return (
     <AppShell>
       <div className="space-y-4">
+        <DailyCopyTradingBudget />
         {isMismatch && !dismissedMismatch && assetNetwork && walletNetwork && (
           <NetworkMismatchWarning
             assetNetwork={assetNetwork}

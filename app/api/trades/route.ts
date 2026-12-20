@@ -61,6 +61,20 @@ type ActivityEntry = {
 };
 
 /**
+ * Daily copy-trading budget state. `spentToday` is `null` when the committed
+ * spend could not be determined, so callers never render missing data as a
+ * zero balance.
+ */
+type DailyBudgetState = {
+  budget: number | null;
+  spentToday: number | null;
+  remaining: number | null;
+  resetsAt: string;
+  resetsInSeconds: number;
+  unavailable: boolean;
+};
+
+/**
  * A take-profit target attached to an individual copied position.
  * The target is a user-defined threshold only; it is never an executed exit.
  */
@@ -435,6 +449,83 @@ export async function GET(req: NextRequest) {
     },
     { status: 200 }
   );
+}
+
+/**
+ * GET /api/trades/budget?publicKey=G...&budget=...
+ * Reports the amount committed to copied trades today against the user's
+ * configurable daily budget, plus the remaining amount and reset time.
+ * When the committed spend cannot be determined, `spentToday` and `remaining`
+ * are returned as `null` with `unavailable: true` rather than as zero.
+ */
+export async function GET_BUDGET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const publicKey = searchParams.get("publicKey")?.trim();
+  if (!publicKey) {
+    return NextResponse.json(
+      { code: TRADE_ERROR_CODES.INVALID_REQUEST, message: "Missing publicKey." },
+      { status: 400 }
+    );
+  }
+
+  const rawBudget = searchParams.get("budget");
+  let budget: number | null = null;
+  if (rawBudget !== null && rawBudget.trim() !== "") {
+    const parsedBudget = Number(rawBudget);
+    if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+      return NextResponse.json(
+        { code: TRADE_ERROR_CODES.INVALID_REQUEST, message: "Invalid daily budget." },
+        { status: 400 }
+      );
+    }
+    budget = parsedBudget;
+  }
+
+  const now = new Date();
+  const resetsAt = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0)
+  );
+  const resetsInSeconds = Math.max(0, Math.floor((resetsAt.getTime() - now.getTime()) / 1000));
+
+  let spentToday: number | null = null;
+  try {
+    const url = new URL(`${HORIZON_URL}/accounts/${encodeURIComponent(publicKey)}/transactions`);
+    url.searchParams.set("order", "desc");
+    url.searchParams.set("limit", String(MAX_LIMIT));
+    const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error(`Horizon responded ${res.status}`);
+    const payload = (await res.json()) as { _embedded?: { records?: unknown[] } };
+    const records = Array.isArray(payload._embedded?.records) ? payload._embedded!.records! : [];
+    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    let total = 0;
+    for (const record of records) {
+      const tx = record as HorizonTransaction;
+      const createdAt = tx.created_at ? Date.parse(tx.created_at) : NaN;
+      if (!Number.isFinite(createdAt) || createdAt < dayStart) continue;
+      const entry = toActivityEntry(tx);
+      if (!entry) continue;
+      const amount = parseFloat(entry.amountIn);
+      if (Number.isFinite(amount)) total += amount;
+    }
+    spentToday = total;
+  } catch {
+    spentToday = null;
+  }
+
+  const unavailable = spentToday === null;
+  const remaining =
+    unavailable || budget === null ? null : Math.max(0, budget - spentToday!);
+
+  const state: DailyBudgetState = {
+    budget,
+    spentToday,
+    remaining,
+    resetsAt: resetsAt.toISOString(),
+    resetsInSeconds,
+    unavailable,
+  };
+
+  return NextResponse.json(state, { status: 200 });
 }
 
 /**
