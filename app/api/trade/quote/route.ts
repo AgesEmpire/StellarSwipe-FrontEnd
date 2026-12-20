@@ -37,6 +37,7 @@ const REFERENCE_PRICES: Partial<Record<(typeof SUPPORTED_ASSETS)[number], number
 const STELLAR_ADDRESS = /^G[A-Z2-7]{55}$/;
 
 const amountPattern = new RegExp(`^\\d+(\\.\\d{1,${ASSET_DECIMALS}})?$`);
+const percentPattern = /^\d+(\.\d{1,2})?$/;
 
 const quoteRequestSchema = z.object({
   asset: z.enum(SUPPORTED_ASSETS),
@@ -48,6 +49,14 @@ const quoteRequestSchema = z.object({
     .trim()
     .regex(amountPattern, `Amount must be a positive number with up to ${ASSET_DECIMALS} decimals`)
     .refine((v) => Number(v) >= MIN_AMOUNT, `Amount must be at least ${MIN_AMOUNT}`),
+  // Optional percentage-of-holding entry. When supplied, the amount is derived
+  // from the selected asset holding instead of being typed directly.
+  percent: z
+    .string()
+    .trim()
+    .regex(percentPattern, "Percentage must be a number with up to 2 decimals")
+    .refine((v) => Number(v) > 0 && Number(v) <= 100, "Percentage must be between 0 and 100")
+    .optional(),
   wallet: z.string().trim().regex(STELLAR_ADDRESS, "Wallet must be a valid Stellar address"),
   network: z.enum(SUPPORTED_NETWORKS),
   // Optional current balances so the review step can preview post-trade
@@ -101,13 +110,53 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const entered = Number(request.amount);
+  // Percentage-of-holding entry: derive the asset amount from the selected
+  // holding balance, respecting asset precision and rejecting insufficient
+  // funds before a quote is issued.
+  let entered = Number(request.amount);
+  if (request.percent !== undefined) {
+    const holding = request.balances?.asset !== undefined ? Number(request.balances.asset) : null;
+    if (holding === null) {
+      return NextResponse.json(
+        {
+          error: "Invalid trade request",
+          issues: [
+            {
+              path: "percent",
+              message: "A holding balance is required to size a trade by percentage",
+            },
+          ],
+        },
+        { status: 400 }
+      );
+    }
+    const derived = roundTo((holding * Number(request.percent)) / 100, ASSET_DECIMALS);
+    if (derived > holding) {
+      return NextResponse.json(
+        {
+          error: "Invalid trade request",
+          issues: [{ path: "percent", message: "Insufficient funds for the selected percentage" }],
+        },
+        { status: 400 }
+      );
+    }
+    entered = derived;
+  }
+
   // Derive the counterpart amount from the current quote so both fields stay
   // synchronized. Fiat is rounded to 2 decimals; asset keeps stroop precision.
   const assetAmount =
-    request.inputMode === "asset" ? entered : roundTo(entered / price, ASSET_DECIMALS);
+    request.percent !== undefined
+      ? entered
+      : request.inputMode === "asset"
+        ? entered
+        : roundTo(entered / price, ASSET_DECIMALS);
   const fiatAmount =
-    request.inputMode === "fiat" ? entered : roundTo(entered * price, FIAT_DECIMALS);
+    request.percent !== undefined
+      ? roundTo(entered * price, FIAT_DECIMALS)
+      : request.inputMode === "fiat"
+        ? entered
+        : roundTo(entered * price, FIAT_DECIMALS);
 
   if (assetAmount < MIN_AMOUNT || fiatAmount < MIN_AMOUNT) {
     return NextResponse.json(
@@ -244,6 +293,7 @@ function toResponse(quote: Quote) {
     direction: quote.direction,
     inputMode: quote.inputMode,
     amount: quote.amount,
+    percent: quote.percent,
     price: quote.price,
     assetAmount: quote.assetAmount,
     fiatAmount: quote.fiatAmount,
