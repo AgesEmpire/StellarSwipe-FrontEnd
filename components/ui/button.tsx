@@ -10,6 +10,8 @@ const buttonVariants = cva(
       variant: {
         default:
           "bg-primary text-primary-foreground shadow hover:bg-primary/90 forced-colors:bg-[ButtonFace] forced-colors:text-[ButtonText] forced-colors:border forced-colors:border-[ButtonText]",
+        primary:
+          "bg-primary text-primary-foreground shadow hover:bg-primary/90 forced-colors:bg-[ButtonFace] forced-colors:text-[ButtonText] forced-colors:border forced-colors:border-[ButtonText]",
         destructive:
           "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 forced-colors:bg-[ButtonFace] forced-colors:text-[ButtonText] forced-colors:border forced-colors:border-[ButtonText]",
         outline:
@@ -50,6 +52,14 @@ export interface ButtonProps
    * @default false
    */
   asChild?: boolean;
+  /**
+   * When `true`, displays a spinner inside the button and marks it as busy
+   * (`aria-busy="true"`). The button is also disabled while loading to prevent
+   * duplicate submissions.
+   *
+   * @default false
+   */
+  isLoading?: boolean;
 }
 
 /**
@@ -82,14 +92,60 @@ export interface ButtonProps
  * @see {@link https://storybook.stellarswipe.dev/?path=/docs/ui-button--docs Storybook — Button}
  */
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
+  (
+    {
+      className,
+      variant,
+      size,
+      asChild = false,
+      isLoading = false,
+      disabled,
+      children,
+      ...props
+    },
+    ref
+  ) => {
     const Comp = asChild ? Slot : "button";
+    const isDisabled = disabled || isLoading;
+
     return (
       <Comp
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
+        disabled={isDisabled}
+        aria-busy={isLoading || undefined}
+        aria-disabled={isDisabled || undefined}
         {...props}
-      />
+      >
+        {isLoading && (
+          <span
+            className="inline-flex h-4 w-4 animate-spin items-center justify-center"
+            aria-hidden="true"
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <circle
+                className="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="4"
+              />
+              <path
+                className="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+              />
+            </svg>
+          </span>
+        )}
+        {children}
+      </Comp>
     );
   }
 );

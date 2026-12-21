@@ -3,15 +3,13 @@
 import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { buttonVariants } from "@/components/ui/button";
-import type { VariantProps } from "class-variance-authority";
+import { Button, type ButtonProps } from "@/components/ui/button";
 
 /** Visual + logical state of the button. */
 type ButtonState = "idle" | "pending" | "success" | "error";
 
 export interface AsyncButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
+  extends Omit<ButtonProps, "onClick" | "children"> {
   /** Async action to execute on click. Throw to signal failure. */
   onClick: () => Promise<void>;
   children: React.ReactNode;
@@ -63,6 +61,7 @@ export function AsyncButton({
   className,
   variant,
   size,
+  isLoading,
   ...props
 }: AsyncButtonProps) {
   const [state, setState] = useState<ButtonState>("idle");
@@ -106,16 +105,16 @@ export function AsyncButton({
     [onClick, disabled, state, clearFeedbackTimer, feedbackDurationMs]
   );
 
-  const isPending = state === "pending";
+  const isPending = state === "pending" || Boolean(isLoading);
   const isDisabled = isPending || disabled || state === "success";
 
-  // Resolve which CVA variant to use.
+  // Resolve which Button variant to use.
   const resolvedVariant =
     destructive && state === "idle"
       ? "destructive"
       : state === "error"
       ? "destructive"
-      : variant ?? "default";
+      : variant ?? "primary";
 
   // Current visible label text (used for the live region).
   const currentLabel =
@@ -128,14 +127,16 @@ export function AsyncButton({
       : String(children);
 
   return (
-    <button
+    <Button
       type="button"
       onClick={handleClick}
       disabled={isDisabled}
+      isLoading={isPending}
       aria-busy={isPending}
       aria-disabled={isDisabled}
+      variant={resolvedVariant}
+      size={size}
       className={cn(
-        buttonVariants({ variant: resolvedVariant, size }),
         // Ensure button width never shifts — use `relative` so we can overlay
         // the hidden measurement span.
         "relative",
@@ -156,18 +157,18 @@ export function AsyncButton({
 
       {/* Visible content — overlaid on top of the measurement span. */}
       <span className="inline-flex items-center gap-2">
-        {isPending && (
-          <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
-        )}
         {state === "success" && (
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-green-500" aria-hidden="true" />
+          <CheckCircle2
+            className="h-4 w-4 shrink-0 text-success"
+            aria-hidden="true"
+          />
         )}
         {state === "error" && (
           <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
         )}
         <span>
           {state === "idle" && children}
-          {state === "pending" && (loadingText ?? children)}
+          {isPending && (loadingText ?? children)}
           {state === "success" && successText}
           {state === "error" && errorText}
         </span>
@@ -182,7 +183,7 @@ export function AsyncButton({
       >
         {currentLabel}
       </span>
-    </button>
+    </Button>
   );
 }
 

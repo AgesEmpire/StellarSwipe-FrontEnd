@@ -395,6 +395,10 @@
      * ────────────────
      * Semantic sizes used instead of ad-hoc text-* combinations. Each pairs
      * a font-size with a line-height tuned for that size.
+     *
+     * Mirrors `theme.extend.fontSize` in tailwind.config.ts so the same
+     * values are available both as Tailwind utilities (text-display, …)
+     * and as raw CSS custom properties (var(--text-display-size)).
      */
     --text-display-size: 2.25rem;   --text-display-line: 2.5rem;
     --text-heading-size:  1.5rem;   --text-heading-line: 2rem;
@@ -408,6 +412,7 @@
      * ─────────────
      * Named aliases over Tailwind's default 4px-based scale, for use where a
      * semantic name reads clearer than a raw multiplier (gap-[--space-md]).
+     * Mirrors `theme.extend.spacing` in tailwind.config.ts.
      */
     --space-xs:  0.5rem;
     --space-sm:  0.75rem;
@@ -415,6 +420,7 @@
     --space-lg:  1.5rem;
     --space-xl:  2rem;
     --space-2xl: 3rem;
+    --space-3xl: 4rem;
 
     /*
      * Elevation Scale
@@ -432,6 +438,7 @@
      * Consistent layering so modals, dropdowns, toasts, and overlays
      * always render in the correct order without conflicts.
      * Each layer is intentionally spaced to allow future additions.
+     * Mirrors `theme.extend.zIndex` in tailwind.config.ts.
      */
     --z-dropdown: 100;
     --z-sticky: 200;
@@ -439,6 +446,19 @@
     --z-modal: 400;
     --z-toast: 500;
     --z-loading: 600;
+
+    /*
+     * Motion tokens
+     * ─────────────
+     * Shared durations / easings so transitions feel consistent across
+     * components. Mirrors `theme.extend.transitionDuration` and
+     * `theme.extend.transitionTimingFunction` in tailwind.config.ts.
+     */
+    --duration-fast: 150ms;
+    --duration-base: 200ms;
+    --duration-slow: 300ms;
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-emphasized: cubic-bezier(0.32, 0.72, 0, 1);
 
     /* shadcn/ui compat aliases */
     --card: var(--surface);
@@ -563,6 +583,14 @@
     color: hsl(var(--foreground));
     font-family: var(--font-sans), system-ui, sans-serif;
   }
+
+  /* Monospace surfaces (prices, addresses, code) use the mono token */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+  }
 }
 
 /* ── Utility classes for tokens not covered by Tailwind's default palette ── */
@@ -607,6 +635,21 @@
   .bg-accent-primary\/10 {
     background-color: hsl(var(--accent-primary) / 0.1);
   }
+  .bg-accent-primary\/20 {
+    background-color: hsl(var(--accent-primary) / 0.2);
+  }
+  .bg-accent-sky\/10 {
+    background-color: hsl(var(--accent-sky) / 0.1);
+  }
+  .bg-accent-sky\/20 {
+    background-color: hsl(var(--accent-sky) / 0.2);
+  }
+  .bg-accent-warning\/10 {
+    background-color: hsl(var(--accent-warning) / 0.1);
+  }
+  .bg-accent-warning\/20 {
+    background-color: hsl(var(--accent-warning) / 0.2);
+  }
   .bg-accent-success\/10 {
     background-color: hsl(var(--accent-success) / 0.1);
   }
@@ -626,6 +669,15 @@
     background-color: hsl(var(--accent-market) / 0.4);
   }
 
+  .border-accent-primary\/20 {
+    border-color: hsl(var(--accent-primary) / 0.2);
+  }
+  .border-accent-sky\/20 {
+    border-color: hsl(var(--accent-sky) / 0.2);
+  }
+  .border-accent-warning\/20 {
+    border-color: hsl(var(--accent-warning) / 0.2);
+  }
   .border-accent-success\/20 {
     border-color: hsl(var(--accent-success) / 0.2);
   }
@@ -639,11 +691,23 @@
     border-color: hsl(var(--accent-danger) / 0.1);
   }
 
+  .ring-accent-primary {
+    --tw-ring-color: hsl(var(--accent-primary));
+  }
   .ring-accent-sky {
     --tw-ring-color: hsl(var(--accent-sky));
   }
+  .ring-accent-success {
+    --tw-ring-color: hsl(var(--accent-success));
+  }
+  .ring-accent-danger {
+    --tw-ring-color: hsl(var(--accent-danger));
+  }
   .ring-accent-warning {
     --tw-ring-color: hsl(var(--accent-warning));
+  }
+  .ring-accent-market {
+    --tw-ring-color: hsl(var(--accent-market));
   }
 
   /* Z-index utility classes */
@@ -661,6 +725,30 @@
   .text-body        { font-size: var(--text-body-size); line-height: var(--text-body-line); font-weight: 400; }
   .text-caption     { font-size: var(--text-caption-size); line-height: var(--text-caption-line); font-weight: 400; }
   .text-label       { font-size: var(--text-label-size); line-height: var(--text-label-line); font-weight: 500; letter-spacing: 0.01em; }
+
+  /* Spacing scale utilities — semantic aliases over the 4px base scale */
+  .gap-xs   { gap: var(--space-xs); }
+  .gap-sm   { gap: var(--space-sm); }
+  .gap-md   { gap: var(--space-md); }
+  .gap-lg   { gap: var(--space-lg); }
+  .gap-xl   { gap: var(--space-xl); }
+  .gap-2xl  { gap: var(--space-2xl); }
+  .gap-3xl  { gap: var(--space-3xl); }
+
+  .p-xs     { padding: var(--space-xs); }
+  .p-sm     { padding: var(--space-sm); }
+  .p-md     { padding: var(--space-md); }
+  .p-lg     { padding: var(--space-lg); }
+  .p-xl     { padding: var(--space-xl); }
+  .p-2xl    { padding: var(--space-2xl); }
+  .p-3xl    { padding: var(--space-3xl); }
+
+  /* Motion utilities — shared durations and easings */
+  .duration-fast { transition-duration: var(--duration-fast); }
+  .duration-base { transition-duration: var(--duration-base); }
+  .duration-slow { transition-duration: var(--duration-slow); }
+  .ease-standard   { transition-timing-function: var(--ease-standard); }
+  .ease-emphasized { transition-timing-function: var(--ease-emphasized); }
 
   /* Elevation utilities — see :root token block for values */
   .shadow-elevation-1 { box-shadow: var(--shadow-1); }
