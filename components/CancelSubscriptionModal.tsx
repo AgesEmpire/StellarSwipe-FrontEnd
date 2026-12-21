@@ -1,11 +1,10 @@
 "use client";
 
-import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 const LOST_FEATURES = [
   "Unlimited premium signal access",
@@ -29,15 +28,11 @@ export function CancelSubscriptionModal({
   onClose,
   onCancelled,
 }: CancelSubscriptionModalProps) {
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const focusTrapRef = useFocusTrap({ isActive: open });
   const queryClient = useQueryClient();
 
-  async function handleConfirm() {
-    setSubmitting(true);
-    setError(null);
-    try {
+  const cancelMutation = useMutation({
+    mutationFn: async () => {
       const res = await fetch(`/api/subscriptions/${subscriptionId}/cancel`, {
         method: "POST",
       });
@@ -45,14 +40,23 @@ export function CancelSubscriptionModal({
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error ?? "Failed to cancel subscription");
       }
+    },
+    onSuccess: async () => {
       // Invalidate subscription cache so UI reflects new state immediately
       await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
       onCancelled();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
-      setSubmitting(false);
-    }
+    },
+  });
+
+  const submitting = cancelMutation.isPending;
+  const error = cancelMutation.error
+    ? cancelMutation.error instanceof Error
+      ? cancelMutation.error.message
+      : "Something went wrong"
+    : null;
+
+  function handleConfirm() {
+    cancelMutation.mutate();
   }
 
   return (
