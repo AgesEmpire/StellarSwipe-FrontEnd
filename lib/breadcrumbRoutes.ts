@@ -116,4 +116,21 @@ export const BREADCRUMB_ROUTES: Record<string, BreadcrumbSegment[]> = {
     { label: "Dashboard", href: "/app" },
     { label: "Referral", href: "/referral" },
   ],
+
+  // ── Auth ──────────────────────────────────────────────────────────────────
+  "/login": [
+    { label: "Sign In", href: "/login" },
+  ],
+  "/signup": [
+    { label: "Sign Up", href: "/signup" },
+  ],
+  "/forgot-password": [
+    { label: "Sign In", href: "/login" },
+    { label: "Forgot Password", href: "/forgot-password" },
+  ],
+
+  // ── Fallback ──────────────────────────────────────────────────────────────
+  "/404": [
+    { label: "Page Not Found", href: "/404" },
+  ],
 };

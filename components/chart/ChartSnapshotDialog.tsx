@@ -343,6 +343,7 @@ export function ChartSnapshotDialog({
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={status.url}
+              loading="lazy"
               alt={`Snapshot of ${chart.title}${dateRange ? ` from ${formatSnapshotDate(dateRange.start)} to ${formatSnapshotDate(dateRange.end)}` : ""}`}
               className="w-full rounded-md border border-border"
             />
