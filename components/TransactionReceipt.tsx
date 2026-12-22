@@ -17,11 +17,23 @@ export interface TransactionReceiptData {
   estimatedAmount?: string | number | null;
   /** Estimated fee, shown separately from the confirmed actual fee. */
   estimatedFee?: string | number | null;
+  /** Input token symbol for swap confirmations. */
+  inputToken?: string | null;
+  /** Input token amount for swap confirmations. */
+  inputAmount?: string | number | null;
+  /** Output token symbol for swap confirmations. */
+  outputToken?: string | null;
+  /** Output token amount for swap confirmations. */
+  outputAmount?: string | number | null;
+  /** Fee paid for the swap, in the network asset. */
+  fee?: string | number | null;
 }
 
 export interface TransactionReceiptProps {
   transaction: TransactionReceiptData;
   network?: StellarNetwork;
+  /** When provided, the receipt renders as a dismissible modal. */
+  onClose?: () => void;
 }
 
 const EXPLORER_BASE: Record<StellarNetwork, string> = {
@@ -65,6 +77,16 @@ function formatAmount(amount: string | number | null | undefined): string | null
 function formatFee(fee: string | number | null | undefined): string | null {
   const formatted = formatAmount(fee);
   return formatted === null ? null : formatted;
+}
+
+function formatTokenAmount(
+  amount: string | number | null | undefined,
+  token: string | null | undefined,
+): string | null {
+  const formatted = formatAmount(amount);
+  if (formatted === null) return null;
+  const symbol = token && token.trim() ? token.trim() : null;
+  return symbol ? `${formatted} ${symbol}` : formatted;
 }
 
 function Field({ label, value }: { label: string; value: string | null }) {
@@ -177,7 +199,7 @@ function HashField({ hash, confirmed }: { hash: string | null; confirmed: boolea
   );
 }
 
-export default function TransactionReceipt({ transaction, network }: TransactionReceiptProps) {
+export default function TransactionReceipt({ transaction, network, onClose }: TransactionReceiptProps) {
   const resolvedNetwork = resolveNetwork(network, transaction.network);
   const hash = transaction.hash && transaction.hash.trim() ? transaction.hash.trim() : null;
   const explorerUrl = buildExplorerUrl(hash, resolvedNetwork);
@@ -189,12 +211,53 @@ export default function TransactionReceipt({ transaction, network }: Transaction
   const actualFee = formatFee(transaction.actualFee);
   const estimatedAmount = formatAmount(transaction.estimatedAmount);
   const estimatedFee = formatFee(transaction.estimatedFee);
+  const inputAmount = formatTokenAmount(transaction.inputAmount, transaction.inputToken);
+  const outputAmount = formatTokenAmount(transaction.outputAmount, transaction.outputToken);
+  const fee = formatFee(transaction.fee);
+  const confirmed = isConfirmedStatus(status);
+  const isModal = typeof onClose === 'function';
 
-  return (
-    <section className="transaction-receipt" aria-label="Transaction receipt">
-      <h2 className="transaction-receipt__title">Transaction receipt</h2>
+  const handleBackdropClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.target === event.currentTarget) onClose?.();
+    },
+    [onClose],
+  );
+
+  useEffect(() => {
+    if (!isModal) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isModal, onClose]);
+
+  const receipt = (
+    <section
+      className={isModal ? 'transaction-receipt transaction-receipt--modal' : 'transaction-receipt'}
+      aria-label="Transaction receipt"
+      role={isModal ? 'dialog' : undefined}
+      aria-modal={isModal ? true : undefined}
+    >
+      <div className="transaction-receipt__header">
+        <h2 className="transaction-receipt__title">Transaction receipt</h2>
+        {isModal ? (
+          <button
+            type="button"
+            className="transaction-receipt__close"
+            onClick={onClose}
+            aria-label="Close transaction receipt"
+          >
+            ×
+          </button>
+        ) : null}
+      </div>
       <dl className="transaction-receipt__fields">
         <HashField hash={hash} confirmed={confirmed} />
+        {inputAmount !== null ? <Field label="Input amount" value={inputAmount} /> : null}
+        {outputAmount !== null ? <Field label="Output amount" value={outputAmount} /> : null}
+        {fee !== null ? <Field label="Fee paid" value={fee} /> : null}
         <Field label="Asset" value={asset} />
         <Field label="Amount" value={amount} />
         <Field label="Time" value={time} />
@@ -221,13 +284,21 @@ export default function TransactionReceipt({ transaction, network }: Transaction
           target="_blank"
           rel="noopener noreferrer"
         >
-          View on Stellar explorer ({resolvedNetwork})
+          View on Stellar Expert
         </a>
-      ) : (
-        <p className="transaction-receipt__explorer-unavailable">
-          Explorer link unavailable
-        </p>
-      )}
+      ) : null}
     </section>
+  );
+
+  if (!isModal) return receipt;
+
+  return (
+    <div
+      className="transaction-receipt__backdrop"
+      onClick={handleBackdropClick}
+      role="presentation"
+    >
+      {receipt}
+    </div>
   );
 }

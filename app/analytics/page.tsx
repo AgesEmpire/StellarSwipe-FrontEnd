@@ -65,6 +65,220 @@ const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 type RefreshStatus = "idle" | "pending" | "success" | "error";
 
 // ---------------------------------------------------------------------------
+// Pool analytics dashboard (#1191)
+// ---------------------------------------------------------------------------
+
+type PoolPriceRange = "1D" | "7D" | "30D";
+
+interface PoolAnalytics {
+  id: string;
+  name: string;
+  tvl: number;
+  volume24h: number;
+  fees7d: number;
+  priceHistory: Record<PoolPriceRange, number[]>;
+}
+
+const POOL_PRICE_RANGES: PoolPriceRange[] = ["1D", "7D", "30D"];
+
+function formatUsd(value: number): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `$${value.toLocaleString()}`;
+  }
+}
+
+/**
+ * Pool analytics dashboard (#1191).
+ *
+ * Shows TVL, 24h volume and 7d fees for a selected liquidity pool along with
+ * a price history line chart and a 1D/7D/30D range selector.
+ */
+function PoolAnalyticsDashboard() {
+  const [pools, setPools] = useState<PoolAnalytics[]>([]);
+  const [selectedPoolId, setSelectedPoolId] = useState<string>("");
+  const [range, setRange] = useState<PoolPriceRange>("7D");
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadPools() {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch("/api/analytics/pools");
+        if (!response.ok) {
+          throw new Error(`Failed to load pool analytics (${response.status})`);
+        }
+        const data = (await response.json()) as PoolAnalytics[];
+        if (cancelled) return;
+        setPools(data);
+        setSelectedPoolId((current) => current || data[0]?.id || "");
+      } catch (err) {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Failed to load pool analytics");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    loadPools();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const selectedPool = useMemo(
+    () => pools.find((pool) => pool.id === selectedPoolId) ?? null,
+    [pools, selectedPoolId]
+  );
+
+  const priceSeries = selectedPool?.priceHistory[range] ?? [];
+
+  const chartPoints = useMemo(() => {
+    if (priceSeries.length === 0) return "";
+    const max = Math.max(...priceSeries);
+    const min = Math.min(...priceSeries);
+    const span = max - min || 1;
+    return priceSeries
+      .map((price, index) => {
+        const x = priceSeries.length === 1 ? 0 : (index / (priceSeries.length - 1)) * 100;
+        const y = 100 - ((price - min) / span) * 100;
+        return `${x.toFixed(2)},${y.toFixed(2)}`;
+      })
+      .join(" ");
+  }, [priceSeries]);
+
+  return (
+    <section
+      className="space-y-4"
+      aria-labelledby="pool-analytics-heading"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2
+          id="pool-analytics-heading"
+          className="text-sm font-semibold text-foreground"
+        >
+          Pool analytics
+        </h2>
+        <label className="flex items-center gap-2 text-xs text-foreground-muted">
+          <span>Pool</span>
+          <select
+            value={selectedPoolId}
+            onChange={(event) => setSelectedPoolId(event.target.value)}
+            disabled={loading || pools.length === 0}
+            className="rounded-md border border-white/10 bg-transparent px-2 py-1 text-xs text-foreground"
+            aria-label="Select a liquidity pool"
+          >
+            {pools.length === 0 ? (
+              <option value="">No pools available</option>
+            ) : (
+              pools.map((pool) => (
+                <option key={pool.id} value={pool.id}>
+                  {pool.name}
+                </option>
+              ))
+            )}
+          </select>
+        </label>
+      </div>
+
+      {loading ? (
+        <div className="space-y-4">
+          <AnalyticsStatsSkeleton />
+          <ChartSkeleton />
+        </div>
+      ) : error ? (
+        <p className="text-xs text-red-400" role="alert">
+          {error}
+        </p>
+      ) : !selectedPool ? (
+        <p className="text-xs text-foreground-muted">
+          No pool analytics data is available.
+        </p>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+              <p className="text-xs text-foreground-muted">TVL</p>
+              <p className="mt-1 text-2xl font-semibold text-foreground">
+                {formatUsd(selectedPool.tvl)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+              <p className="text-xs text-foreground-muted">24h volume</p>
+              <p className="mt-1 text-2xl font-semibold text-foreground">
+                {formatUsd(selectedPool.volume24h)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+              <p className="text-xs text-foreground-muted">7d fees earned</p>
+              <p className="mt-1 text-2xl font-semibold text-foreground">
+                {formatUsd(selectedPool.fees7d)}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-foreground">
+                Price history
+              </h3>
+              <div className="flex items-center gap-1" role="group" aria-label="Price history range">
+                {POOL_PRICE_RANGES.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => setRange(option)}
+                    aria-pressed={range === option}
+                    className={`rounded-md px-2 py-1 text-xs ${
+                      range === option
+                        ? "bg-white/15 text-foreground"
+                        : "text-foreground-muted hover:text-foreground"
+                    }`}
+                  >
+                    {option}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {priceSeries.length === 0 ? (
+              <p className="mt-3 text-xs text-foreground-muted">
+                No price history available for this range.
+              </p>
+            ) : (
+              <svg
+                className="mt-3 h-48 w-full"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                role="img"
+                aria-label={`${selectedPool.name} price history for ${range}`}
+              >
+                <polyline
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  vectorEffect="non-scaling-stroke"
+                  points={chartPoints}
+                />
+              </svg>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Historical balance snapshots (#1265)
 // ---------------------------------------------------------------------------
 
@@ -231,356 +445,4 @@ export function formatWalletIdentity(wallet: ConnectedWalletAllocation): string 
 // Data freshness (#772)
 // ---------------------------------------------------------------------------
 
-/** How long before a metric's data is considered stale. */
-const STALE_AFTER_MS = 5 * 60 * 1000;
-
-/**
- * Freshness states for a metric card:
- * - "loading": data has not arrived yet
- * - "fresh": data arrived recently
- * - "stale": data arrived but is older than STALE_AFTER_MS
- * - "unavailable": no timestamp could be determined
- */
-type FreshnessState = "loading" | "fresh" | "stale" | "unavailable";
-
-function formatRelativeTime(from: Date, now: Date): string {
-  const diffMs = Math.max(0, now.getTime() - from.getTime());
-  const seconds = Math.floor(diffMs / 1000);
-  if (seconds < 45) return "just now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
-function formatExactTime(date: Date): string {
-  return date.toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
-
-/**
- * Human-readable freshness timestamp for a metric card.
- *
- * - Exposes the exact time via `title` and `aria-label` for assistive tech.
- * - Distinguishes loading / fresh / stale / unavailable states.
- * - Reserves a fixed-height line so timestamp updates never shift layout.
- */
-function MetricFreshness({
-  updatedAt,
-  isLoading,
-  label,
-}: {
-  updatedAt: Date | null;
-  isLoading: boolean;
-  label: string;
-}) {
-  const [now, setNow] = useState<Date>(() => new Date());
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const state: FreshnessState = isLoading
-    ? "loading"
-    : updatedAt === null
-      ? "unavailable"
-      : now.getTime() - updatedAt.getTime() > STALE_AFTER_MS
-        ? "stale"
-        : "fresh";
-
-  const relative =
-    state === "loading"
-      ? "Updating…"
-      : state === "unavailable"
-        ? "Unavailable"
-        : updatedAt
-          ? formatRelativeTime(updatedAt, now)
-          : "Unavailable";
-
-  const exact = updatedAt ? formatExactTime(updatedAt) : null;
-
-  const accessibleLabel =
-    state === "loading"
-      ? `${label} data is loading`
-      : state === "unavailable"
-        ? `${label} data freshness is unavailable`
-        : `${label} data last updated ${exact}${state === "stale" ? " (stale)" : ""}`;
-
-  const dotClass =
-    state === "loading"
-      ? "bg-sky-400 animate-pulse"
-      : state === "stale"
-        ? "bg-amber-400"
-        : state === "unavailable"
-          ? "bg-slate-500"
-          : "bg-emerald-400";
-
-  const textClass =
-    state === "stale"
-      ? "text-amber-400"
-      : state === "unavailable"
-        ? "text-foreground-muted"
-        : "text-foreground-muted";
-
-  return (
-    <p
-      className={`mt-1 flex h-4 items-center gap-1.5 text-xs ${textClass}`}
-      title={exact ? `Last updated ${exact}` : undefined}
-      aria-label={accessibleLabel}
-      role="status"
-      aria-live="polite"
-    >
-      <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} aria-hidden="true" />
-      <span className="truncate">
-        {state === "stale" ? `Stale · ${relative}` : relative}
-      </span>
-    </p>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Inner page — has access to hooks
-// ---------------------------------------------------------------------------
-function AnalyticsPageInner() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  // Period-over-period comparison state (#405)
-  const [granularity, setGranularity] = useState<ComparisonGranularity>("month");
-  const [customRange, setCustomRange] = useState<DateRange>(() => {
-    const end = new Date();
-    const start = new Date();
-    start.setDate(start.getDate() - 30);
-    return { start, end };
-  });
-
-  useEffect(() => {
-    const range = parseAnalyticsRange(searchParams.toString());
-    if (range) setCustomRange(range);
-  }, [searchParams]);
-
-  const updateCustomRange = (range: DateRange) => {
-    setCustomRange(range);
-    router.replace(`${pathname}${serializeAnalyticsRange(range)}`);
-  };
-
-  // Get period comparison data from portfolio
-  const {
-    pnl,
-    winRate,
-    totalTrades,
-    priorPnl,
-    priorWinRate,
-    priorTotalTrades,
-    isDemo,
-  } = usePeriodComparison();
-
-  // Per-wallet allocation breakdown state (#866)
-  const [allocationView, setAllocationView] = useState<AllocationViewMode>("aggregate");
-  const [connectedWallets, setConnectedWallets] = useState<ConnectedWalletAllocation[]>([]);
-
-  // Stale-data tracking + refresh state (#773)
-  const [lastUpdated, setLastUpdated] = useState<number>(() => Date.now());
-  const [isStale, setIsStale] = useState(false);
-  const [refreshStatus, setRefreshStatus] = useState<RefreshStatus>("idle");
-  const statusResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Initial data fetch / wallet connection loading state (#1196)
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
-
-  useEffect(() => {
-    // Show skeletons until the first data fetch settles.
-    const id = window.setTimeout(() => setIsInitialLoading(false), 0);
-    return () => window.clearTimeout(id);
-  }, []);
-
-  useEffect(() => {
-    const range = parseAnalyticsRange(searchParams.toString());
-    if (range) setCustomRange(range);
-  }, [searchParams]);
-
-  // Mark data stale once it ages past the freshness threshold.
-  useEffect(() => {
-    const check = () => setIsStale(Date.now() - lastUpdated > STALE_THRESHOLD_MS);
-    check();
-    const interval = setInterval(check, 30 * 1000);
-    return () => clearInterval(interval);
-  }, [lastUpdated]);
-
-  useEffect(() => {
-    return () => {
-      if (statusResetRef.current) clearTimeout(statusResetRef.current);
-    };
-  }, []);
-
-  const updateCustomRange = (range: DateRange) => {
-    setCustomRange(range);
-    router.replace(`${pathname}${serializeAnalyticsRange(range)}`, { scroll: false });
-  };
-
-  // ── Saved view tabs (#791) ──────────────────────────────────────────────
-  const { activeViewId } = useSavedAnalyticsViewStore();
-
-  /** Build the snapshot of the current live view state for saving. */
-  const currentSnapshot = useMemo<AnalyticsViewSnapshot>(() => ({
-    rangeStart: customRange.start.toISOString(),
-    rangeEnd: customRange.end.toISOString(),
-    granularity,
-  }), [customRange, granularity]);
-
-  /** Apply a saved view: hydrate local state from the snapshot. */
-  const handleApplyView = useCallback((snapshot: AnalyticsViewSnapshot) => {
-    const range = snapshotToDateRange(snapshot);
-    setCustomRange(range);
-    setGranularity(snapshot.granularity);
-    router.replace(`${pathname}${serializeAnalyticsRange(range)}`, { scroll: false });
-  }, [pathname, router]);
-
-  // Available wallets only — unavailable wallets must not corrupt totals (#866)
-  const availableWallets = useMemo(
-    () => getAvailableWallets(connectedWallets),
-    [connectedWallets]
-  );
-
-  const aggregateTotal = useMemo(
-    () => sumAvailableAllocation(connectedWallets),
-    [connectedWallets]
-  );
-
-  // Historical balance snapshots (#1265) — populated from available history.
-  const [historicalSnapshots] = useState<HistoricalBalanceSnapshot[]>([]);
-
-  return (
-    <RouteErrorBoundary>
-      <div className="space-y-6">
-        <RouteBreadcrumb />
-  // Historical balance snapshots (#1265) — populated from available history.
-  const [historicalSnapshots] = useState<HistoricalBalanceSnapshot[]>([]);
-        <DateRangePicker value={customRange} onChange={updateCustomRange} />
-        <SavedViewTabs />
-        <PeriodComparisonWidget granularity={granularity} onGranularityChange={setGranularity} />
-        <PortfolioAllocationChart />
-        <PnLWidget />
-        <PerformanceDashboard />
-        <PnLShareCardGenerator />
-      </div>
-
-      <SavedViewTabs
-        currentSnapshot={currentSnapshot}
-        onApplyView={handleApplyView}
-        activeViewId={activeViewId}
-      />
-
-      {/* Portfolio allocation — aggregate vs per-wallet breakdown (#866) */}
-      <section aria-labelledby="portfolio-allocation-heading" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="portfolio-allocation-heading" className="text-lg font-medium">
-            Portfolio allocation
-          </h2>
-          <div
-            role="group"
-            aria-label="Portfolio allocation view"
-            className="inline-flex rounded-md border border-white/10 p-0.5 text-sm"
-          >
-            <button
-              type="button"
-              aria-pressed={allocationView === "aggregate"}
-              onClick={() => setAllocationView("aggregate")}
-              className={`rounded px-3 py-1 transition-colors ${
-                allocationView === "aggregate"
-                  ? "bg-white/15 text-foreground"
-                  : "text-foreground-muted hover:text-foreground"
-              }`}
-            >
-              Aggregate
-            </button>
-            <button
-              type="button"
-              aria-pressed={allocationView === "per-wallet"}
-              onClick={() => setAllocationView("per-wallet")}
-              className={`rounded px-3 py-1 transition-colors ${
-                allocationView === "per-wallet"
-                  ? "bg-white/15 text-foreground"
-                  : "text-foreground-muted hover:text-foreground"
-              }`}
-            >
-              Per wallet
-            </button>
-          </div>
-        </div>
-
-        {isInitialLoading ? (
-          <ChartSkeleton className="h-64" />
-        ) : allocationView === "aggregate" ? (
-          <PortfolioAllocationChart />
-        ) : availableWallets.length === 0 ? (
-          <p className="text-sm text-foreground-muted">
-            No connected wallets available to break down.
-          </p>
-        ) : (
-          <ul className="space-y-2" aria-label="Allocation by connected wallet">
-            {availableWallets.map((wallet) => {
-              const share =
-                aggregateTotal > 0 ? (wallet.value / aggregateTotal) * 100 : 0;
-              return (
-                <li
-                  key={wallet.address}
-                  className="flex items-center justify-between gap-3 rounded-md border border-white/10 px-3 py-2 text-sm"
-                >
-                  <span className="font-mono truncate" title={wallet.address}>
-                    {formatWalletIdentity(wallet)}
-                  </span>
-                  <span className="flex items-center gap-3 tabular-nums">
-                    <span className="text-foreground-muted">
-                      {wallet.value.toLocaleString()}
-                    </span>
-                    <span className="w-14 text-right">{share.toFixed(1)}%</span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      {/* Custom analytics date range */}
-      <div className="mb-6">
-        <h2 className="mb-2 text-sm font-semibold text-foreground-muted">
-          Custom range
-        </h2>
-        <DateRangePicker value={customRange} onChange={updateCustomRange} />
-      </div>
-
-      {/* Period-over-period comparison statistics below the chart */}
-      {isInitialLoading ? (
-        <AnalyticsStatsSkeleton />
-      ) : (
-        <PeriodComparisonWidget
-          pnl={pnl}
-          winRate={winRate}
-          totalTrades={totalTrades}
-          priorPnl={priorPnl}
-          priorWinRate={priorWinRate}
-          priorTotalTrades={priorTotalTrades}
-          granularity={granularity}
-          onGranularityChange={setGranularity}
-          isDemo={isDemo}
-        />
-      )}
-
-      <PnLWidget />
-
-      {isInitialLoading ? <AnalyticsStatsSkeleton /> : <PerformanceDashboard />}
-    </div>
-    </RouteErrorBoundary>
-  );
-}
-
-export default function AnalyticsPage() {
-  return <AnalyticsPageInner />;
-}
+/** Ho
